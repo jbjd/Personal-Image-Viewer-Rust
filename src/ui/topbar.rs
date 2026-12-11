@@ -1,17 +1,16 @@
 use fltk::button::Button;
-use fltk::enums::{Color, ColorDepth, Event, FrameType};
+use fltk::enums::{Color, ColorDepth, Damage, Event, FrameType};
 use fltk::frame::Frame;
 use fltk::group::Group;
 use fltk::image::RgbImage;
 use fltk::prelude::*;
 
-// TODO: Cleanup ai generated file
-
+#[derive(Clone)]
 pub struct Topbar {
     #[allow(dead_code)]
-    btn1: Button,
+    exit_button: Button,
     #[allow(dead_code)]
-    btn2: Button,
+    minify_button: Button,
 }
 
 impl Topbar {
@@ -20,25 +19,38 @@ impl Topbar {
         group.set_frame(FrameType::NoBox);
 
         let mut background = Frame::new(0, 0, parent_width, icon_height, None);
-        // TODO: Update this color
-        let tint_pixel = [40, 40, 40, 160];
+
+        const BACKGROUND_RGBA: [u8; 4] = [60, 60, 60, 170];
+        let mut cached_background_image: Option<(i32, i32, RgbImage)> = None;
 
         background.draw(move |f| {
-            if let Ok(mut tint) = RgbImage::new(&tint_pixel, 1, 1, ColorDepth::Rgba8) {
-                tint.scale(f.w(), f.h(), false, true);
-                tint.draw(f.x(), f.y(), f.w(), f.h());
+            let (w, h) = (f.w(), f.h());
+
+            if cached_background_image.is_none() {
+                if let Ok(mut img) = RgbImage::new(&BACKGROUND_RGBA, 1, 1, ColorDepth::Rgba8) {
+                    let background_width = w - icon_height - icon_height;
+                    img.scale(background_width, h, false, true);
+                    cached_background_image = Some((background_width, h, img));
+                }
+            }
+
+            if let Some((_, _, tint)) = &mut cached_background_image {
+                tint.draw(f.x(), f.y(), w, h);
             }
         });
 
-        let btn2_x = parent_width - icon_height;
-        let btn1_x = btn2_x - icon_height;
+        let exit_button_x = parent_width - icon_height;
+        let minify_button_x = exit_button_x - icon_height;
 
-        let btn1 = Self::make_hover_button(btn1_x, icon_height);
-        let btn2 = Self::make_hover_button(btn2_x, icon_height);
+        let exit_button = Self::make_hover_button(exit_button_x, icon_height);
+        let minify_button = Self::make_hover_button(minify_button_x, icon_height);
 
         group.end();
 
-        Self { btn1, btn2 }
+        Self {
+            exit_button,
+            minify_button,
+        }
     }
 
     // TODO: Refactor into icon factory, these are placeholder
@@ -46,32 +58,31 @@ impl Topbar {
         let normal_color = Color::from_rgb(75, 85, 99);
         let hover_color = Color::from_rgb(59, 130, 246);
 
-        let mut btn = Button::new(x, 0, size, size, None);
-        btn.set_frame(FrameType::FlatBox);
-        btn.set_color(normal_color);
-        btn.set_label_color(Color::White);
-        btn.clear_visible_focus();
+        let mut button = Button::new(x, 0, size, size, None);
+        button.set_frame(FrameType::FlatBox);
+        button.set_color(normal_color);
+        button.clear_visible_focus();
 
-        btn.handle(move |b, ev| match ev {
+        button.handle(move |b, event| match event {
             Event::Enter => {
                 b.set_color(hover_color);
                 if let Some(mut w) = b.window() {
-                    w.redraw();
+                    w.set_damage_area(Damage::All, 0, 0, w.w(), b.h());
                 }
                 true
             }
             Event::Leave => {
                 b.set_color(normal_color);
                 if let Some(mut w) = b.window() {
-                    w.redraw();
+                    w.set_damage_area(Damage::All, 0, 0, w.w(), b.h());
                 }
                 true
             }
             _ => false,
         });
 
-        btn.set_callback(|_| {});
-        btn
+        button.set_callback(|_| {}); // TODO: Callbacks
+        button
     }
 
     // pub fn widget(&mut self) -> &mut Group {
