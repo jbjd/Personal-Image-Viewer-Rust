@@ -1,0 +1,80 @@
+use std::ffi::{OsStr, OsString};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::Path;
+
+use windows::Win32::Foundation::{ERROR_NO_MORE_FILES, GetLastError, INVALID_HANDLE_VALUE};
+use windows::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_DIRECTORY, FindClose, FindFirstFileW, FindNextFileW, WIN32_FIND_DATAW,
+};
+use windows::Win32::UI::Shell::StrCmpW;
+use windows::core::PCWSTR;
+
+use crate::log_ext;
+use crate::os::shared::has_valid_ext;
+
+/// Returns an OS native sorted Vec of files in provided dir path
+pub fn get_files_in_folder(dir: &Path) -> Vec<OsString> {
+    let mut files = Vec::new();
+
+    let pattern = &dir.join("*.*").into_os_string();
+    log_ext::info!("WinAPI File search pattern: {:?}", pattern);
+    let pattern_wide: Vec<u16> = os_str_to_wide(pattern);
+
+    let mut find_data = WIN32_FIND_DATAW::default();
+
+    unsafe {
+        let handle =
+            FindFirstFileW(as_pcwstr(&pattern_wide), &mut find_data).expect("FindFirstFile failed");
+        if handle == INVALID_HANDLE_VALUE {
+            return files;
+        }
+
+        loop {
+            if (find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0) == 0 {
+                let len = find_data
+                    .cFileName
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(find_data.cFileName.len());
+                let file_name = OsString::from_wide(&find_data.cFileName[..len]);
+
+                if has_valid_ext(&file_name) {
+                    files.push(file_name);
+                }
+            }
+
+            let result = FindNextFileW(handle, &mut find_data);
+            if result.is_err() {
+                let error = GetLastError();
+                if error != ERROR_NO_MORE_FILES {
+                    let _ = FindClose(handle);
+                    result.expect("FindNextFile failed");
+                }
+                break;
+            }
+        }
+
+        let _ = FindClose(handle);
+    }
+
+    files.sort_by(|a, b| {
+        let a_wide = os_str_to_wide(a);
+        let b_wide = os_str_to_wide(b);
+
+        let result = unsafe { StrCmpW(as_pcwstr(&a_wide), as_pcwstr(&b_wide)) };
+
+        return result.cmp(&0);
+    });
+
+    return files;
+}
+
+/// Converts an OsStr to a WinAPI compatible UTF16 wide char array
+fn os_str_to_wide(s: &OsStr) -> Vec<u16> {
+    s.encode_wide().chain(std::iter::once(0)).collect()
+}
+
+/// Makes the wide string into a PCWSTR for WinAPI use
+fn as_pcwstr(wide: &Vec<u16>) -> PCWSTR {
+    PCWSTR(wide.as_ptr())
+}

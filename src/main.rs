@@ -1,0 +1,89 @@
+use std::path::Path;
+
+use fltk::app;
+use fltk::enums::{Event, Key};
+use fltk::image::RgbScaling;
+use fltk::prelude::*;
+use fltk::window::Window;
+
+use crate::ui::topbar::Topbar;
+use crate::ui::zoom_image::ZoomImageElement;
+
+mod constants;
+mod hooks;
+mod image_ext;
+mod log_ext;
+mod os;
+mod piv_fltk;
+mod ui;
+
+fn main() {
+    hooks::setup_panic_hook();
+
+    let args: Vec<String> = std::env::args().collect();
+
+    if args.len() < 2 {
+        return;
+    }
+
+    #[cfg(feature = "piv_logging")]
+    env_logger::init();
+
+    let app = app::App::default();
+
+    // TODO: Use nearest for images with few colors?
+    fltk::image::Image::set_scaling_algorithm(RgbScaling::Bilinear);
+
+    let (screen_x, screen_y, screen_width, screen_height) = app::screen_xywh(0);
+
+    let mut window: Window = piv_fltk::setup_window(
+        screen_x,
+        screen_y,
+        screen_width,
+        screen_height,
+        "Personal Image Viewer",
+    );
+    let screen_num = window.screen_num();
+
+    app::set_screen_scale(screen_num, 1.0);
+
+    log_ext::info!(
+        "Found screen dimensions: {}x{}",
+        screen_width,
+        screen_height
+    );
+
+    let image_element = ZoomImageElement::new();
+
+    // TODO: Icon size dynamically
+    let _ = Topbar::new(screen_width, 30);
+
+    window.end();
+    window.show();
+
+    app::flush();
+
+    let path_to_first_image: &String = &args[1];
+    log_ext::info!("Input image file: {:?}", path_to_first_image);
+
+    image_element.load_after_timeout(path_to_first_image);
+
+    // TODO: Refactor some of the logic out of main
+    let dir: &Path = Path::new(path_to_first_image).parent().unwrap();
+    log_ext::info!("Checking for image files in: {:?}", dir);
+    let files = os::get_files_in_folder(dir);
+    log_ext::info!("Found {} files", files.len());
+
+    window.handle(|_w, event| match event {
+        Event::KeyDown => match app::event_key() {
+            Key::Escape => {
+                fltk::app::quit();
+                true
+            }
+            _ => false,
+        },
+        _ => false,
+    });
+
+    app.run().unwrap();
+}
