@@ -82,12 +82,11 @@ impl ZoomImageElement {
             let start = std::time::Instant::now();
             let mut draw_state = draw_state_source.borrow_mut();
 
+            fltk::draw::draw_rect_fill(f.x(), f.y(), f.w(), f.h(), Color::Black);
+
             let (img_width, _) = match &draw_state.image {
                 Some(image) => (image.width, image.height),
-                None => {
-                    fltk::draw::draw_rect_fill(f.x(), f.y(), f.w(), f.h(), Color::Black);
-                    return;
-                }
+                None => return,
             };
 
             let base_scale = if draw_state.display_width > 0 && img_width > 0 {
@@ -109,16 +108,7 @@ impl ZoomImageElement {
                 if cache.zoom_level == zoom_level && cache.src_x == src_x && cache.src_y == src_y {
                     let draw_x = f.x() + (frame_width - cache.dst_w) / 2;
                     let draw_y = f.y() + (frame_height - cache.dst_h) / 2;
-                    draw_letterbox_bars(
-                        f.x(),
-                        f.y(),
-                        frame_width,
-                        frame_height,
-                        draw_x,
-                        draw_y,
-                        cache.dst_w,
-                        cache.dst_h,
-                    );
+
                     cache
                         .scaled_img
                         .draw(draw_x, draw_y, cache.dst_w, cache.dst_h);
@@ -187,16 +177,6 @@ impl ZoomImageElement {
                 let draw_x = f.x() + (frame_width - dst_w) / 2;
                 let draw_y = f.y() + (frame_height - dst_h) / 2;
 
-                draw_letterbox_bars(
-                    f.x(),
-                    f.y(),
-                    frame_width,
-                    frame_height,
-                    draw_x,
-                    draw_y,
-                    dst_w,
-                    dst_h,
-                );
                 rgb.draw(draw_x, draw_y, dst_w, dst_h);
 
                 draw_state.cached = Some(CachedRender {
@@ -466,26 +446,4 @@ fn resize_with_hamming(
     resizer.resize(&src_image, &mut dst_image, &options).ok()?;
 
     RgbImage::new(dst_buf, dst_w as i32, dst_h as i32, depth).ok()
-}
-
-fn draw_letterbox_bars(fx: i32, fy: i32, fw: i32, fh: i32, ix: i32, iy: i32, iw: i32, ih: i32) {
-    let top_h = (iy - fy).max(0);
-    let bottom_y = iy + ih;
-    let bottom_h = ((fy + fh) - bottom_y).max(0);
-    let left_w = (ix - fx).max(0);
-    let right_x = ix + iw;
-    let right_w = ((fx + fw) - right_x).max(0);
-
-    if top_h > 0 {
-        fltk::draw::draw_rect_fill(fx, fy, fw, top_h, Color::Black);
-    }
-    if bottom_h > 0 {
-        fltk::draw::draw_rect_fill(fx, bottom_y, fw, bottom_h, Color::Black);
-    }
-    if left_w > 0 {
-        fltk::draw::draw_rect_fill(fx, iy, left_w, ih, Color::Black);
-    }
-    if right_w > 0 {
-        fltk::draw::draw_rect_fill(right_x, iy, right_w, ih, Color::Black);
-    }
 }
