@@ -1,4 +1,5 @@
 use fltk::app;
+use fltk::enums::Shortcut;
 use fltk::prelude::{GroupExt, WidgetBase, WindowExt};
 use fltk::window::Window;
 
@@ -19,4 +20,8 @@ pub fn setup_window(x: i32, y: i32, width: i32, height: i32, title: &str) -> Win
 pub fn get_active_screen_num() -> i32 {
     let (mx, my) = app::get_mouse();
     app::screen_num(mx, my)
+}
+
+pub fn is_right_mouse_held() -> bool {
+    app::event_state().contains(Shortcut::Button3)
 }

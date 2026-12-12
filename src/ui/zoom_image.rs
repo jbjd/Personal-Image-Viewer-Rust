@@ -2,13 +2,14 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use fltk::app::{self, TimeoutHandle};
+use fltk::app::{self, MouseButton, TimeoutHandle};
 use fltk::enums::{Color, ColorDepth, Event};
 use fltk::frame::Frame;
 use fltk::image::{RgbImage, RgbScaling};
 use fltk::prelude::*;
 use image::DynamicImage;
 
+use crate::piv_fltk::is_right_mouse_held;
 use crate::{image_ext, log_ext};
 
 // TODO: Cleanup ai generated file
@@ -198,6 +199,9 @@ impl ZoomImageElement {
         let event_state_source = state.clone();
         frame.handle(move |f, ev| match ev {
             Event::MouseWheel => {
+                if !is_right_mouse_held() {
+                    return false;
+                }
                 let mut event_state = event_state_source.borrow_mut();
                 let (img_width, img_height) = match &event_state.image {
                     Some(img) => (img.width, img.height),
@@ -252,14 +256,26 @@ impl ZoomImageElement {
             }
 
             Event::Push => {
-                let mut cb = event_state_source.borrow_mut().on_click.take();
-                if let Some(ref mut f) = cb {
-                    f();
+                if app::event_mouse_button() != MouseButton::Left {
+                    return false;
                 }
+
+                let Ok(cb) = event_state_source
+                    .try_borrow_mut()
+                    .map(|mut st| st.on_click.take())
+                else {
+                    return false;
+                };
+
+                let Some(mut f) = cb else {
+                    return false;
+                };
+
+                f();
 
                 let mut st = event_state_source.borrow_mut();
                 if st.on_click.is_none() {
-                    st.on_click = cb;
+                    st.on_click = Some(f);
                 }
                 true
             }
