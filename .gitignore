@@ -1,7 +1,8 @@
-.vscode/
+/.vscode/
 
-target/
+/target/
 
+/.cargo/
 Cargo.lock
 
 panic.log
