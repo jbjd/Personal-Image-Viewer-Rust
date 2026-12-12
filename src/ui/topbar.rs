@@ -7,6 +7,7 @@ use fltk::prelude::*;
 
 #[derive(Clone)]
 pub struct Topbar {
+    group: Group,
     #[allow(dead_code)]
     exit_button: Button,
     #[allow(dead_code)]
@@ -17,6 +18,7 @@ impl Topbar {
     pub fn new(parent_width: i32, icon_height: i32) -> Self {
         let mut group = Group::new(0, 0, parent_width, icon_height, None);
         group.set_frame(FrameType::NoBox);
+        group.hide();
 
         let mut background = Frame::new(0, 0, parent_width, icon_height, None);
 
@@ -39,6 +41,11 @@ impl Topbar {
             }
         });
 
+        background.handle(|_, ev| match ev {
+            Event::Push => true, // Absorb click
+            _ => false,
+        });
+
         let exit_button_x = parent_width - icon_height;
         let minify_button_x = exit_button_x - icon_height;
 
@@ -48,8 +55,31 @@ impl Topbar {
         group.end();
 
         Self {
+            group,
             exit_button,
             minify_button,
+        }
+    }
+
+    pub fn show(&mut self) {
+        self.group.show();
+        if let Some(mut w) = self.group.window() {
+            w.set_damage_area(Damage::All, 0, 0, self.group.w(), self.group.h());
+        }
+    }
+
+    pub fn hide(&mut self) {
+        self.group.hide();
+        if let Some(mut w) = self.group.window() {
+            w.set_damage_area(Damage::All, 0, 0, self.group.w(), self.group.h());
+        }
+    }
+
+    pub fn toggle_visibility(&mut self) {
+        if self.group.visible() {
+            self.hide();
+        } else {
+            self.show();
         }
     }
 

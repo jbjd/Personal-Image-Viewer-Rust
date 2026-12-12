@@ -38,6 +38,7 @@ struct ImageState {
     offset_y: f64,
     pending_timeout: Option<TimeoutHandle>,
     cached: Option<CachedRender>,
+    on_click: Option<Box<dyn FnMut()>>,
 }
 
 #[derive(Clone)]
@@ -60,6 +61,7 @@ impl ZoomImageElement {
             offset_y: 0.0,
             pending_timeout: None,
             cached: None,
+            on_click: None,
         }));
         let generation = Rc::new(Cell::new(0));
 
@@ -172,6 +174,18 @@ impl ZoomImageElement {
                 app::redraw();
                 true
             }
+            Event::Push => {
+                let mut callback = event_state_source.borrow_mut().on_click.take();
+                if let Some(ref mut f) = callback {
+                    f();
+                }
+
+                let mut st = event_state_source.borrow_mut();
+                if st.on_click.is_none() {
+                    st.on_click = callback;
+                }
+                true
+            }
             _ => false,
         });
 
@@ -180,6 +194,10 @@ impl ZoomImageElement {
             state,
             generation,
         }
+    }
+
+    pub fn set_on_click<F: FnMut() + 'static>(&mut self, callback: F) {
+        self.state.borrow_mut().on_click = Some(Box::new(callback));
     }
 
     /// Cancels any pending scheduled load that hasn't started yet.
@@ -275,10 +293,6 @@ impl ZoomImageElement {
 
         self.state.borrow_mut().pending_timeout = Some(handle);
     }
-
-    // pub fn widget(&mut self) -> &mut Frame {
-    //     &mut self.frame
-    // }
 }
 
 fn get_bpp(depth: ColorDepth) -> i32 {
