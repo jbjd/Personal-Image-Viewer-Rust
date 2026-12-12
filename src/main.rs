@@ -8,12 +8,11 @@ use fltk::window::Window;
 
 use crate::ui::topbar::Topbar;
 use crate::ui::zoom_image::ZoomImageElement;
-use crate::utils::fltk_ext;
+use crate::utils::{fltk_ext, piv_logger};
 
 mod constants;
 mod hooks;
 mod image_ext;
-mod log_ext;
 mod os;
 mod ui;
 mod utils;
@@ -49,10 +48,11 @@ fn main() {
         "Personal Image Viewer",
     );
 
-    let tw = window.width();
-    let th = window.height();
-
-    log_ext::info!("Found screen dimensions: {}x{}", tw, th);
+    piv_logger::info!(
+        "Found screen dimensions: {}x{}",
+        screen_width,
+        screen_height
+    );
 
     let mut image_element = ZoomImageElement::new();
 
@@ -70,7 +70,7 @@ fn main() {
     app::flush();
 
     let path_to_first_image: &String = &args[1];
-    log_ext::info!("Input image file: {:?}", path_to_first_image);
+    piv_logger::info!("Input image file: {:?}", path_to_first_image);
 
     // TODO: See if syncronous load can be done here
     // This was done cause originally a sync load was freezing before black screen showed
@@ -78,9 +78,9 @@ fn main() {
 
     // TODO: Refactor some of the logic out of main
     let dir: &Path = Path::new(path_to_first_image).parent().unwrap();
-    log_ext::info!("Checking for image files in: {:?}", dir);
+    piv_logger::info!("Checking for image files in: {:?}", dir);
     let files = os::get_files_in_folder(dir);
-    log_ext::info!("Found {} files", files.len());
+    piv_logger::info!("Found {} files", files.len());
 
     window.handle(|_w, event| match event {
         Event::KeyDown => match app::event_key() {

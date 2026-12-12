@@ -9,8 +9,9 @@ use fltk::image::{RgbImage, RgbScaling};
 use fltk::prelude::*;
 use image::DynamicImage;
 
+use crate::image_ext;
 use crate::utils::fltk_ext::is_right_mouse_held;
-use crate::{image_ext, log_ext};
+use crate::utils::piv_logger;
 
 // TODO: Cleanup ai generated file
 // TODO: File seems like it should be split, a UI part and an image load part
@@ -395,7 +396,7 @@ impl ZoomImageElement {
                 st.offset_y = 0.0;
                 st.cached = None;
             } else {
-                log_ext::warning!("Failed to borrow state, can't update image");
+                piv_logger::warning!("Failed to borrow state, can't update image");
             }
 
             app::redraw();
