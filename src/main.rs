@@ -8,14 +8,15 @@ use fltk::window::Window;
 
 use crate::ui::topbar::Topbar;
 use crate::ui::zoom_image::ZoomImageElement;
+use crate::utils::fltk_ext;
 
 mod constants;
 mod hooks;
 mod image_ext;
 mod log_ext;
 mod os;
-mod piv_fltk;
 mod ui;
+mod utils;
 
 fn main() {
     hooks::setup_panic_hook();
@@ -27,7 +28,7 @@ fn main() {
     }
 
     #[cfg(feature = "piv_logging")]
-    env_logger::init();
+    utils::piv_logger::init_logger().unwrap();
 
     let app = app::App::default();
 
@@ -38,9 +39,9 @@ fn main() {
         app::set_screen_scale(s, 1.0);
     }
     let (screen_x, screen_y, screen_width, screen_height) =
-        app::screen_xywh(piv_fltk::get_active_screen_num());
+        app::screen_xywh(fltk_ext::get_active_screen_num());
 
-    let mut window: Window = piv_fltk::setup_window(
+    let mut window: Window = fltk_ext::setup_window(
         screen_x,
         screen_y,
         screen_width,

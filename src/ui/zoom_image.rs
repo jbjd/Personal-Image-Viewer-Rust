@@ -9,7 +9,7 @@ use fltk::image::{RgbImage, RgbScaling};
 use fltk::prelude::*;
 use image::DynamicImage;
 
-use crate::piv_fltk::is_right_mouse_held;
+use crate::utils::fltk_ext::is_right_mouse_held;
 use crate::{image_ext, log_ext};
 
 // TODO: Cleanup ai generated file
