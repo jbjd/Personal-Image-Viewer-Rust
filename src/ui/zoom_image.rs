@@ -44,7 +44,6 @@ struct ImageState {
     max_zoom_level: i32,
     offset_x: f32,
     offset_y: f32,
-    pending_timeout: Option<TimeoutHandle>,
     cached: Option<CachedRender>,
     on_click: Option<Box<dyn FnMut()>>,
 }
@@ -74,7 +73,6 @@ impl ZoomImageElement {
             max_zoom_level: DEFAULT_MAX_ZOOM_LEVEL,
             offset_x: 0.0,
             offset_y: 0.0,
-            pending_timeout: None,
             cached: None,
             on_click: None,
         }));
@@ -403,7 +401,7 @@ impl ZoomImageElement {
             println!("Load time: {:?}", start.elapsed());
         });
 
-        self.state.borrow_mut().pending_timeout = Some(handle);
+        self.image_load_timeout.set(Some(handle));
     }
 }
 
