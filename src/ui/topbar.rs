@@ -23,23 +23,12 @@ impl Topbar {
 
         let mut background = Frame::new(0, 0, parent_width, icon_height, None);
 
-        const BACKGROUND_RGBA: [u8; 4] = [60, 60, 60, 170];
-        let mut cached_background_image: Option<(i32, i32, RgbImage)> = None;
+        let mut background_image = get_topbar_image(parent_width, icon_height);
 
         background.draw(move |f| {
             let (w, h) = (f.w(), f.h());
 
-            if cached_background_image.is_none() {
-                if let Ok(mut img) = RgbImage::new(&BACKGROUND_RGBA, 1, 1, ColorDepth::Rgba8) {
-                    let background_width = w - icon_height - icon_height;
-                    img.scale(background_width, h, false, true);
-                    cached_background_image = Some((background_width, h, img));
-                }
-            }
-
-            if let Some((_, _, tint)) = &mut cached_background_image {
-                tint.draw(f.x(), f.y(), w, h);
-            }
+            background_image.draw(f.x(), f.y(), w, h);
         });
 
         background.handle(|_, ev| match ev {
@@ -124,4 +113,14 @@ impl Topbar {
     // pub fn widget(&mut self) -> &mut Group {
     //     &mut self.group
     // }
+}
+
+fn get_topbar_image(parent_width: i32, icon_height: i32) -> RgbImage {
+    const BACKGROUND_RGBA: [u8; 4] = [60, 60, 60, 170];
+
+    let w = parent_width - icon_height - icon_height;
+    let h = icon_height;
+
+    let buffer: Vec<u8> = BACKGROUND_RGBA.repeat((w * h) as usize);
+    RgbImage::new(&buffer, w, h, ColorDepth::Rgba8).unwrap()
 }
