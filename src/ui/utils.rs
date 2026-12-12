@@ -1,6 +1,6 @@
 /// Normalize height values based on a 1080px height screen
-pub fn normalize_height(i: f32, screen_height: f32) -> f32 {
-    i * (screen_height / 1080.0)
+pub fn normalize_height(i: i32, screen_height: i32) -> i32 {
+    (i as f32 * (screen_height as f32 / 1080.0)).ceil() as i32
 }
 
 #[cfg(test)]
@@ -10,6 +10,6 @@ mod tests {
     /// Should normalize height values based on a 1080px height screen
     #[test]
     fn test_normalize_height() {
-        assert_eq!(normalize_height(540.0, 2000.0), 1000.0);
+        assert_eq!(normalize_height(540, 2000), 1000);
     }
 }

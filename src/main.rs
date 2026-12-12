@@ -55,8 +55,8 @@ fn main() {
 
     let mut image_element = ZoomImageElement::new();
 
-    // TODO: Icon size dynamically
-    let topbar_element = Topbar::new(screen_width, 30);
+    let icon_size: i32 = ui::utils::normalize_height(30, screen_height);
+    let topbar_element = Topbar::new(screen_width, icon_size);
 
     let mut topbar_for_click = topbar_element.clone();
     image_element.set_on_click(move || {
