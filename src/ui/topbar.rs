@@ -1,6 +1,6 @@
 use fltk::app;
 use fltk::button::Button;
-use fltk::enums::{Color, ColorDepth, Damage, Event, FrameType};
+use fltk::enums::{Color, ColorDepth, Event, FrameType};
 use fltk::frame::Frame;
 use fltk::group::Group;
 use fltk::image::RgbImage;
@@ -55,16 +55,12 @@ impl Topbar {
 
     pub fn show(&mut self) {
         self.group.show();
-        if let Some(mut w) = self.group.window() {
-            w.set_damage_area(Damage::All, 0, 0, self.group.w(), self.group.h());
-        }
+        self.group.set_damage(true);
     }
 
     pub fn hide(&mut self) {
         self.group.hide();
-        if let Some(mut w) = self.group.window() {
-            w.set_damage_area(Damage::All, 0, 0, self.group.w(), self.group.h());
-        }
+        self.group.set_damage(true);
     }
 
     pub fn toggle_visibility(&mut self) {
@@ -75,9 +71,6 @@ impl Topbar {
         }
     }
 
-    //     fn set_callback<F>(&mut self, mut cb: F)
-    // where
-    //     F: FnMut(&mut Self) + 'static,
     // TODO: Refactor into icon factory, these are placeholder
     fn make_hover_button<F: FnMut(&mut Button) + 'static>(x: i32, size: i32, cb: F) -> Button {
         let normal_color = Color::from_rgb(75, 85, 99);
@@ -91,16 +84,12 @@ impl Topbar {
         button.handle(move |b, event| match event {
             Event::Enter => {
                 b.set_color(hover_color);
-                if let Some(mut w) = b.window() {
-                    w.set_damage_area(Damage::All, 0, 0, w.w(), b.h());
-                }
+                b.set_damage(true);
                 true
             }
             Event::Leave => {
                 b.set_color(normal_color);
-                if let Some(mut w) = b.window() {
-                    w.set_damage_area(Damage::All, 0, 0, w.w(), b.h());
-                }
+                b.set_damage(true);
                 true
             }
             _ => false,
@@ -109,10 +98,6 @@ impl Topbar {
         button.set_callback(cb);
         button
     }
-
-    // pub fn widget(&mut self) -> &mut Group {
-    //     &mut self.group
-    // }
 }
 
 fn get_topbar_image(parent_width: i32, icon_height: i32) -> RgbImage {
