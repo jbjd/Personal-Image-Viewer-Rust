@@ -33,8 +33,8 @@ struct CachedRender {
 
 struct ImageState {
     image: Option<ImageBuffer>,
-    proxy: Option<ImageBuffer>,
-    proxy_scale: f32, // e.g. 0.5, 0.25, 0.125 relative to full image
+    resizer: fir::Resizer,
+    dst_buf: Vec<u8>,
     scratch_buf: Vec<u8>,
     display_width: i32,
     display_height: i32,
@@ -62,8 +62,8 @@ impl ZoomImageElement {
         let mut frame = Frame::default().size_of_parent();
         let state = Rc::new(RefCell::new(ImageState {
             image: None,
-            proxy: None,
-            proxy_scale: 1.0,
+            resizer: fir::Resizer::new(),
+            dst_buf: Vec::new(),
             scratch_buf: Vec::new(),
             display_width: 0,
             display_height: 0,
@@ -132,6 +132,8 @@ impl ZoomImageElement {
             let created_rgb = {
                 let ImageState {
                     image: Some(image),
+                    resizer,
+                    dst_buf,
                     scratch_buf,
                     ..
                 } = &mut *draw_state
@@ -181,6 +183,8 @@ impl ZoomImageElement {
                 };
 
                 resize_with_hamming(
+                    resizer,
+                    dst_buf,
                     src_slice,
                     src_w as u32,
                     src_h as u32,
@@ -397,8 +401,6 @@ impl ZoomImageElement {
                 };
 
                 st.image = Some(full_img);
-                st.proxy = None;
-                st.proxy_scale = 1.0;
                 st.display_width = display_width;
                 st.display_height = display_height;
                 st.zoom_level = 0;
@@ -434,6 +436,8 @@ use fast_image_resize as fir;
 use fast_image_resize::images::{Image, ImageRef};
 
 fn resize_with_hamming(
+    resizer: &mut fir::Resizer,
+    dst_buf: &mut Vec<u8>,
     src_data: &[u8],
     src_w: u32,
     src_h: u32,
@@ -448,16 +452,27 @@ fn resize_with_hamming(
         ColorDepth::Rgba8 => fir::PixelType::U8x4,
     };
 
-    let src_image = ImageRef::new(src_w, src_h, src_data, pixel_type).ok()?;
-    let mut dst_image = Image::new(dst_w, dst_h, pixel_type);
+    let bpp = get_bpp(depth) as usize;
+    let needed = (dst_w as usize) * (dst_h as usize) * bpp;
+    dst_buf.clear();
+    if dst_buf.capacity() < needed {
+        dst_buf.reserve(needed - dst_buf.len());
+    }
+    // SAFETY: fast_image_resize writes all `needed` bytes of `dst_image`
+    unsafe {
+        dst_buf.set_len(needed);
+    }
 
-    let mut resizer = fir::Resizer::new();
+    let src_image = ImageRef::new(src_w, src_h, src_data, pixel_type).ok()?;
+    let mut dst_image =
+        Image::from_slice_u8(dst_w, dst_h, dst_buf.as_mut_slice(), pixel_type).ok()?;
+
     let options =
         fir::ResizeOptions::new().resize_alg(fir::ResizeAlg::Convolution(fir::FilterType::Hamming));
 
     resizer.resize(&src_image, &mut dst_image, &options).ok()?;
 
-    RgbImage::new(dst_image.buffer(), dst_w as i32, dst_h as i32, depth).ok()
+    RgbImage::new(dst_buf, dst_w as i32, dst_h as i32, depth).ok()
 }
 
 fn draw_letterbox_bars(fx: i32, fy: i32, fw: i32, fh: i32, ix: i32, iy: i32, iw: i32, ih: i32) {
