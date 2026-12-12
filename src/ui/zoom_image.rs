@@ -9,9 +9,10 @@ use fltk::image::{RgbImage, RgbScaling};
 use fltk::prelude::*;
 use image::DynamicImage;
 
-use crate::image_ext;
+use crate::{image_ext, log_ext};
 
 // TODO: Cleanup ai generated file
+// TODO: File seems like it should be split, a UI part and an image load part
 
 const DEFAULT_MAX_ZOOM_LEVEL: i32 = 16;
 
@@ -52,6 +53,7 @@ pub struct ZoomImageElement {
     frame: Frame,
     state: Rc<RefCell<ImageState>>,
     generation: Rc<Cell<u64>>,
+    image_load_timeout: Rc<Cell<Option<TimeoutHandle>>>,
 }
 
 impl ZoomImageElement {
@@ -268,6 +270,7 @@ impl ZoomImageElement {
             frame,
             state,
             generation,
+            image_load_timeout: Rc::new(Cell::new(None)),
         }
     }
 
@@ -279,8 +282,7 @@ impl ZoomImageElement {
     pub fn cancel_pending(&self) {
         self.generation.set(self.generation.get().wrapping_add(1));
 
-        let mut st = self.state.borrow_mut();
-        if let Some(handle) = st.pending_timeout.take() {
+        if let Some(handle) = self.image_load_timeout.take() {
             app::remove_timeout3(handle);
         }
     }
@@ -293,6 +295,7 @@ impl ZoomImageElement {
         let expected_gen = self.generation.get();
         let gen_ref = self.generation.clone();
         let state_ref = self.state.clone();
+        let timeout_ref = self.image_load_timeout.clone();
 
         let frame_width = self.frame.w();
         let frame_height = self.frame.h();
@@ -303,7 +306,7 @@ impl ZoomImageElement {
                 return;
             }
 
-            state_ref.borrow_mut().pending_timeout = None;
+            timeout_ref.set(None);
 
             let Ok(dynamic_image) = image_ext::open_image(&path) else {
                 if exit_on_load_failure {
@@ -356,8 +359,7 @@ impl ZoomImageElement {
                 }
             };
 
-            {
-                let mut st = state_ref.borrow_mut();
+            if let Ok(mut st) = state_ref.try_borrow_mut() {
                 let (display_width, display_height) =
                     image_ext::fit_dimensions_to_screen(width, height, frame_width, frame_height);
 
@@ -376,6 +378,8 @@ impl ZoomImageElement {
                 st.offset_x = 0.0;
                 st.offset_y = 0.0;
                 st.cached = None;
+            } else {
+                log_ext::warning!("Failed to borrow state, can't update image");
             }
 
             app::redraw();

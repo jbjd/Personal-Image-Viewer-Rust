@@ -71,6 +71,8 @@ fn main() {
     let path_to_first_image: &String = &args[1];
     log_ext::info!("Input image file: {:?}", path_to_first_image);
 
+    // TODO: See if syncronous load can be done here
+    // This was done cause originally a sync load was freezing before black screen showed
     image_element.load_after_timeout(path_to_first_image, true);
 
     // TODO: Refactor some of the logic out of main
