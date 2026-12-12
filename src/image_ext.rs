@@ -19,6 +19,32 @@ pub fn open_image<P: AsRef<Path>>(path: P) -> Result<DynamicImage, Box<dyn error
     }
 }
 
+pub fn fit_dimensions_to_screen(
+    width: i32,
+    height: i32,
+    screen_width: i32,
+    screen_height: i32,
+) -> (i32, i32) {
+    let fit_width: i32 = fit_width_to_sceen_height(width, height, screen_height);
+
+    if fit_width <= screen_width {
+        (fit_width, screen_height)
+    } else {
+        (
+            screen_width,
+            fit_height_to_sceen_width(width, height, screen_height),
+        )
+    }
+}
+
+fn fit_width_to_sceen_height(width: i32, height: i32, screen_height: i32) -> i32 {
+    (width as f32 * (screen_height as f32 / height as f32)).round() as i32
+}
+
+fn fit_height_to_sceen_width(width: i32, height: i32, screen_width: i32) -> i32 {
+    (height as f32 * (screen_width as f32 / width as f32)).round() as i32
+}
+
 fn normalize_image(dynamic_image: DynamicImage) -> DynamicImage {
     match dynamic_image {
         DynamicImage::ImageLuma8(_) => dynamic_image,

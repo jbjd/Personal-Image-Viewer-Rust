@@ -24,8 +24,6 @@ struct CachedRender {
     zoom: f64,
     src_x: i32,
     src_y: i32,
-    view_w: i32,
-    view_h: i32,
     dst_w: i32,
     dst_h: i32,
     scaled_img: RgbImage,
@@ -33,6 +31,8 @@ struct CachedRender {
 
 struct ImageState {
     image: Option<ImageBuffer>,
+    display_width: i32,
+    display_height: i32,
     zoom: f64,
     offset_x: f64,
     offset_y: f64,
@@ -56,6 +56,8 @@ impl ZoomImageElement {
         let mut frame = Frame::default().size_of_parent();
         let state = Rc::new(RefCell::new(ImageState {
             image: None,
+            display_width: 0,
+            display_height: 0,
             zoom: 1.0,
             offset_x: 0.0,
             offset_y: 0.0,
@@ -71,23 +73,33 @@ impl ZoomImageElement {
             fltk::draw::draw_rect_fill(f.x(), f.y(), f.w(), f.h(), Color::Black);
             let mut draw_state = draw_state_source.borrow_mut();
 
+            let (img_width, _) = match &draw_state.image {
+                Some(image) => (image.width, image.height),
+                None => return,
+            };
+
+            // At zoom == 1.0, scale maps image.width -> display_width
+            let base_scale = if draw_state.display_width > 0 && img_width > 0 {
+                draw_state.display_width as f64 / img_width as f64
+            } else {
+                1.0
+            };
+            let scale = base_scale * draw_state.zoom;
+
             let src_x = draw_state.offset_x.max(0.0) as i32;
             let src_y = draw_state.offset_y.max(0.0) as i32;
-            let view_w = f.w();
-            let view_h = f.h();
+            let frame_width = f.w();
+            let frame_height = f.h();
             let zoom = draw_state.zoom;
 
             // Fast path: reuse cached RgbImage if zoom, offset, and viewport size haven't changed
             if let Some(cache) = &mut draw_state.cached {
-                if cache.zoom == zoom
-                    && cache.src_x == src_x
-                    && cache.src_y == src_y
-                    && cache.view_w == view_w
-                    && cache.view_h == view_h
-                {
+                if cache.zoom == zoom && cache.src_x == src_x && cache.src_y == src_y {
+                    let draw_x = f.x() + (frame_width - cache.dst_w) / 2;
+                    let draw_y = f.y() + (frame_height - cache.dst_h) / 2;
                     cache
                         .scaled_img
-                        .draw(f.x(), f.y(), cache.dst_w, cache.dst_h);
+                        .draw(draw_x, draw_y, cache.dst_w, cache.dst_h);
                     return;
                 }
             }
@@ -98,39 +110,40 @@ impl ZoomImageElement {
                     return;
                 };
 
-                let src_w = ((view_w as f64 / zoom) as i32).min(image.width - src_x);
-                let src_h = ((view_h as f64 / zoom) as i32).min(image.height - src_y);
+                let src_w = ((frame_width as f64 / scale).ceil() as i32).min(image.width - src_x);
+                let src_h = ((frame_height as f64 / scale).ceil() as i32).min(image.height - src_y);
 
                 if src_w <= 0 || src_h <= 0 {
                     return;
                 }
 
-                let bpp = get_bpp(image.depth);
-                let stride = (image.width * bpp) as usize;
-                let row_bytes = (src_w * bpp) as usize;
-                let mut sub_buf = Vec::with_capacity((src_w * src_h * bpp) as usize);
+                let bpp: i32 = get_bpp(image.depth);
+                let stride: usize = (image.width * bpp) as usize;
+                let row_bytes: usize = (src_w * bpp) as usize;
+                let mut buffer = Vec::with_capacity((src_w * src_h * bpp) as usize);
 
                 for row in src_y..(src_y + src_h) {
                     let start = (row as usize * stride) + (src_x as usize * bpp as usize);
-                    sub_buf.extend_from_slice(&image.raw_data[start..start + row_bytes]);
+                    buffer.extend_from_slice(&image.raw_data[start..start + row_bytes]);
                 }
 
-                (sub_buf, src_w, src_h, image.depth)
+                (buffer, src_w, src_h, image.depth)
             };
 
             let (sub_buf, src_w, src_h, depth) = cropped;
             if let Ok(mut rgb) = RgbImage::new(&sub_buf, src_w, src_h, depth) {
-                let dst_w = (src_w as f64 * zoom) as i32;
-                let dst_h = (src_h as f64 * zoom) as i32;
+                let dst_w = (src_w as f64 * scale).round() as i32;
+                let dst_h = (src_h as f64 * scale).round() as i32;
+                let draw_x = f.x() + (frame_width - dst_w) / 2;
+                let draw_y = f.y() + (frame_height - dst_h) / 2;
+
                 rgb.scale(dst_w, dst_h, false, true);
-                rgb.draw(f.x(), f.y(), dst_w, dst_h);
+                rgb.draw(draw_x, draw_y, dst_w, dst_h);
 
                 draw_state.cached = Some(CachedRender {
-                    zoom,
+                    zoom: draw_state.zoom,
                     src_x,
                     src_y,
-                    view_w,
-                    view_h,
                     dst_w,
                     dst_h,
                     scaled_img: rgb,
@@ -143,8 +156,9 @@ impl ZoomImageElement {
         frame.handle(move |f, ev| match ev {
             Event::MouseWheel => {
                 let mut event_state = event_state_source.borrow_mut();
-                let Some(img) = &event_state.image else {
-                    return false;
+                let (img_width, img_height) = match &event_state.image {
+                    Some(img) => (img.width, img.height),
+                    None => return false,
                 };
 
                 let factor = match app::event_dy() {
@@ -153,27 +167,41 @@ impl ZoomImageElement {
                     _ => return false,
                 };
 
-                let (mx, my) = app::event_coords();
-                let rel_x = (mx - f.x()) as f64;
-                let rel_y = (my - f.y()) as f64;
+                let base_scale = if event_state.display_width > 0 && img_width > 0 {
+                    event_state.display_width as f64 / img_width as f64
+                } else {
+                    1.0
+                };
 
-                let img_cursor_x = event_state.offset_x + (rel_x / event_state.zoom);
-                let img_cursor_y = event_state.offset_y + (rel_y / event_state.zoom);
-
-                let max_x = (img.width - 1).max(0) as f64;
-                let max_y = (img.height - 1).max(0) as f64;
-
+                let old_scale = base_scale * event_state.zoom;
                 event_state.zoom = (event_state.zoom * factor).clamp(0.05, 50.0);
+                let new_scale = base_scale * event_state.zoom;
+
+                let frame_w = f.w() as f64;
+                let frame_h = f.h() as f64;
+                let img_w = img_width as f64;
+                let img_h = img_height as f64;
+
+                // Keep the center of the visible image fixed
+                let old_vis_w = (frame_w / old_scale).min(img_w);
+                let old_vis_h = (frame_h / old_scale).min(img_h);
+                let center_x = event_state.offset_x + old_vis_w / 2.0;
+                let center_y = event_state.offset_y + old_vis_h / 2.0;
+
+                let new_vis_w = (frame_w / new_scale).min(img_w);
+                let new_vis_h = (frame_h / new_scale).min(img_h);
+
                 event_state.offset_x =
-                    (img_cursor_x - (rel_x / event_state.zoom)).clamp(0.0, max_x);
+                    (center_x - new_vis_w / 2.0).clamp(0.0, (img_w - new_vis_w).max(0.0));
                 event_state.offset_y =
-                    (img_cursor_y - (rel_y / event_state.zoom)).clamp(0.0, max_y);
-                event_state.cached = None; // Invalidate cache on zoom/pan
+                    (center_y - new_vis_h / 2.0).clamp(0.0, (img_h - new_vis_h).max(0.0));
+                event_state.cached = None;
 
                 drop(event_state);
                 app::redraw();
                 true
             }
+
             Event::Push => {
                 let mut cb = event_state_source.borrow_mut().on_click.take();
                 if let Some(ref mut f) = cb {
@@ -218,6 +246,9 @@ impl ZoomImageElement {
         let expected_gen = self.generation.get();
         let gen_ref = self.generation.clone();
         let state_ref = self.state.clone();
+
+        let frame_width = self.frame.w();
+        let frame_height = self.frame.h();
 
         let handle = app::add_timeout3(0.02, move |_| {
             if gen_ref.get() != expected_gen {
@@ -285,6 +316,10 @@ impl ZoomImageElement {
                     height,
                     depth,
                 });
+                let (display_width, display_height) =
+                    image_ext::fit_dimensions_to_screen(width, height, frame_width, frame_height);
+                st.display_width = display_width;
+                st.display_height = display_height;
                 st.zoom = 1.0;
                 st.offset_x = 0.0;
                 st.offset_y = 0.0;
