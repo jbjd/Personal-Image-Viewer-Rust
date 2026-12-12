@@ -211,7 +211,7 @@ impl ZoomImageElement {
     }
 
     /// Schedules an image load after a short timeout, canceling any prior unstarted load.
-    pub fn load_after_timeout(&self, path: impl Into<PathBuf>) {
+    pub fn load_after_timeout(&self, path: impl Into<PathBuf>, exit_on_load_failure: bool) {
         self.cancel_pending();
 
         let path = path.into();
@@ -227,6 +227,9 @@ impl ZoomImageElement {
             state_ref.borrow_mut().pending_timeout = None;
 
             let Ok(dynamic_image) = image_ext::open_image(&path) else {
+                if exit_on_load_failure {
+                    app::quit();
+                }
                 return;
             };
 

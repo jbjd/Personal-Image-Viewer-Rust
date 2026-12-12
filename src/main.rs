@@ -34,7 +34,11 @@ fn main() {
     // TODO: Use nearest for images with few colors?
     fltk::image::Image::set_scaling_algorithm(RgbScaling::Bilinear);
 
-    let (screen_x, screen_y, screen_width, screen_height) = app::screen_xywh(0);
+    for s in 0..app::screen_count() {
+        app::set_screen_scale(s, 1.0);
+    }
+    let (screen_x, screen_y, screen_width, screen_height) =
+        app::screen_xywh(piv_fltk::get_active_screen_num());
 
     let mut window: Window = piv_fltk::setup_window(
         screen_x,
@@ -43,15 +47,11 @@ fn main() {
         screen_height,
         "Personal Image Viewer",
     );
-    let screen_num = window.screen_num();
 
-    app::set_screen_scale(screen_num, 1.0);
+    let tw = window.width();
+    let th = window.height();
 
-    log_ext::info!(
-        "Found screen dimensions: {}x{}",
-        screen_width,
-        screen_height
-    );
+    log_ext::info!("Found screen dimensions: {}x{}", tw, th);
 
     let mut image_element = ZoomImageElement::new();
 
@@ -71,7 +71,7 @@ fn main() {
     let path_to_first_image: &String = &args[1];
     log_ext::info!("Input image file: {:?}", path_to_first_image);
 
-    image_element.load_after_timeout(path_to_first_image);
+    image_element.load_after_timeout(path_to_first_image, true);
 
     // TODO: Refactor some of the logic out of main
     let dir: &Path = Path::new(path_to_first_image).parent().unwrap();
