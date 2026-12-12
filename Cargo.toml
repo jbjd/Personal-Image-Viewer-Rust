@@ -10,8 +10,9 @@ image = { version = "0.25.10", default-features = false, features = [
     "png",
     "webp",
     "avif",
+    "rayon",
 ] }
-fast_image_resize = { version = "5.1", features = ["image"] }
+fast_image_resize = { version = "5.2.2", features = ["image", "rayon"] }
 log = { version = "0.4.35", optional = true }
 env_logger = { version = "0.11.13", default-features = false, optional = true }
 
