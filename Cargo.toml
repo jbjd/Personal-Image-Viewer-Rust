@@ -11,6 +11,7 @@ image = { version = "0.25.10", default-features = false, features = [
     "webp",
     "avif",
 ] }
+fast_image_resize = { version = "5.1", features = ["image"] }
 log = { version = "0.4.35", optional = true }
 env_logger = { version = "0.11.13", default-features = false, optional = true }
 

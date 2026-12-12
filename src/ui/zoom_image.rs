@@ -81,15 +81,17 @@ impl ZoomImageElement {
         // 1. Setup Custom Draw with 1-Frame Scaled Image Cache
         let draw_state_source = state.clone();
         frame.draw(move |f| {
-            fltk::draw::draw_rect_fill(f.x(), f.y(), f.w(), f.h(), Color::Black);
+            let start = std::time::Instant::now();
             let mut draw_state = draw_state_source.borrow_mut();
 
             let (img_width, _) = match &draw_state.image {
                 Some(image) => (image.width, image.height),
-                None => return,
+                None => {
+                    fltk::draw::draw_rect_fill(f.x(), f.y(), f.w(), f.h(), Color::Black);
+                    return;
+                }
             };
 
-            // At zoom == 1.0, scale maps image.width -> display_width
             let base_scale = if draw_state.display_width > 0 && img_width > 0 {
                 draw_state.display_width as f32 / img_width as f32
             } else {
@@ -99,18 +101,8 @@ impl ZoomImageElement {
             let zoom_level: i32 = draw_state.zoom_level;
             let scale = base_scale * get_zoom_factor(zoom_level);
 
-            // Use the proxy when zoomed out enough that proxy has >= 1:1 screen pixels
-            let use_proxy = draw_state.proxy.is_some() && scale <= draw_state.proxy_scale;
-            let active_ratio = if use_proxy {
-                draw_state.proxy_scale
-            } else {
-                1.0
-            };
-            let active_scale = scale / active_ratio;
-
-            // Convert full-image offset into active buffer's pixel coordinates
-            let src_x = (draw_state.offset_x * active_ratio).max(0.0) as i32;
-            let src_y = (draw_state.offset_y * active_ratio).max(0.0) as i32;
+            let src_x = draw_state.offset_x.max(0.0) as i32;
+            let src_y = draw_state.offset_y.max(0.0) as i32;
             let frame_width = f.w();
             let frame_height = f.h();
 
@@ -119,6 +111,16 @@ impl ZoomImageElement {
                 if cache.zoom_level == zoom_level && cache.src_x == src_x && cache.src_y == src_y {
                     let draw_x = f.x() + (frame_width - cache.dst_w) / 2;
                     let draw_y = f.y() + (frame_height - cache.dst_h) / 2;
+                    draw_letterbox_bars(
+                        f.x(),
+                        f.y(),
+                        frame_width,
+                        frame_height,
+                        draw_x,
+                        draw_y,
+                        cache.dst_w,
+                        cache.dst_h,
+                    );
                     cache
                         .scaled_img
                         .draw(draw_x, draw_y, cache.dst_w, cache.dst_h);
@@ -126,41 +128,42 @@ impl ZoomImageElement {
                 }
             }
 
-            // Slow path: create RgbImage (zero-copy when uncropped, reusable scratch_buf when cropped)
+            // Slow path: crop (if needed) and SIMD-resize directly to (dst_w, dst_h) with Hamming
             let created_rgb = {
-                // Split borrow on ImageState so image/proxy (&) and scratch_buf (&mut) can be used together
                 let ImageState {
-                    image,
-                    proxy,
+                    image: Some(image),
                     scratch_buf,
                     ..
-                } = &mut *draw_state;
-
-                let active_buf = if use_proxy {
-                    proxy.as_ref().unwrap()
-                } else {
-                    image.as_ref().unwrap()
+                } = &mut *draw_state
+                else {
+                    return;
                 };
 
-                let src_w = ((frame_width as f32 / active_scale).ceil() as i32)
-                    .min(active_buf.width - src_x);
-                let src_h = ((frame_height as f32 / active_scale).ceil() as i32)
-                    .min(active_buf.height - src_y);
+                let src_w = ((frame_width as f32 / scale).ceil() as i32).min(image.width - src_x);
+                let src_h = ((frame_height as f32 / scale).ceil() as i32).min(image.height - src_y);
 
                 if src_w <= 0 || src_h <= 0 {
+                    fltk::draw::draw_rect_fill(
+                        f.x(),
+                        f.y(),
+                        frame_width,
+                        frame_height,
+                        Color::Black,
+                    );
                     return;
                 }
 
-                let is_uncropped = src_x == 0
-                    && src_y == 0
-                    && src_w == active_buf.width
-                    && src_h == active_buf.height;
+                let dst_w = (src_w as f32 * scale).round().max(1.0) as i32;
+                let dst_h = (src_h as f32 * scale).round().max(1.0) as i32;
 
-                let rgb_result = if is_uncropped {
-                    RgbImage::new(&active_buf.raw_data, src_w, src_h, active_buf.depth)
+                let is_uncropped =
+                    src_x == 0 && src_y == 0 && src_w == image.width && src_h == image.height;
+
+                let src_slice = if is_uncropped {
+                    image.raw_data.as_slice()
                 } else {
-                    let bpp = get_bpp(active_buf.depth);
-                    let stride = (active_buf.width * bpp) as usize;
+                    let bpp = get_bpp(image.depth);
+                    let stride = (image.width * bpp) as usize;
                     let row_bytes = (src_w * bpp) as usize;
                     let needed = (src_w * src_h * bpp) as usize;
 
@@ -171,23 +174,37 @@ impl ZoomImageElement {
 
                     for row in src_y..(src_y + src_h) {
                         let start = (row as usize * stride) + (src_x as usize * bpp as usize);
-                        scratch_buf
-                            .extend_from_slice(&active_buf.raw_data[start..start + row_bytes]);
+                        scratch_buf.extend_from_slice(&image.raw_data[start..start + row_bytes]);
                     }
 
-                    RgbImage::new(scratch_buf, src_w, src_h, active_buf.depth)
+                    scratch_buf.as_slice()
                 };
 
-                rgb_result.ok().map(|rgb| (rgb, src_w, src_h))
+                resize_with_hamming(
+                    src_slice,
+                    src_w as u32,
+                    src_h as u32,
+                    dst_w as u32,
+                    dst_h as u32,
+                    image.depth,
+                )
+                .map(|rgb| (rgb, dst_w, dst_h))
             };
 
-            if let Some((mut rgb, src_w, src_h)) = created_rgb {
-                let dst_w = (src_w as f32 * active_scale).round() as i32;
-                let dst_h = (src_h as f32 * active_scale).round() as i32;
+            if let Some((mut rgb, dst_w, dst_h)) = created_rgb {
                 let draw_x = f.x() + (frame_width - dst_w) / 2;
                 let draw_y = f.y() + (frame_height - dst_h) / 2;
 
-                rgb.scale(dst_w, dst_h, false, true);
+                draw_letterbox_bars(
+                    f.x(),
+                    f.y(),
+                    frame_width,
+                    frame_height,
+                    draw_x,
+                    draw_y,
+                    dst_w,
+                    dst_h,
+                );
                 rgb.draw(draw_x, draw_y, dst_w, dst_h);
 
                 draw_state.cached = Some(CachedRender {
@@ -199,6 +216,8 @@ impl ZoomImageElement {
                     scaled_img: rgb,
                 });
             }
+
+            println!("Draw time: {:?}", start.elapsed());
         });
 
         // 2. Setup Mouse Wheel Zoom
@@ -306,7 +325,8 @@ impl ZoomImageElement {
         let frame_width = self.frame.w();
         let frame_height = self.frame.h();
 
-        let handle = app::add_timeout3(0.02, move |_| {
+        let handle = app::add_timeout3(0.002, move |_| {
+            let start = std::time::Instant::now();
             if gen_ref.get() != expected_gen {
                 return;
             }
@@ -376,25 +396,9 @@ impl ZoomImageElement {
                     depth,
                 };
 
-                // Build a proxy halved repeatedly while still larger than 2x display size
-                let mut proxy_opt: Option<ImageBuffer> = None;
-                let mut proxy_scale = 1.0;
-                let target_w = (frame_width * 2).max(1);
-                let target_h = (frame_width * 2).max(1);
-
-                if full_img.width > target_w || full_img.height > target_h {
-                    let mut p = halve_image(&full_img);
-                    proxy_scale *= 0.5;
-                    while p.width > target_w || p.height > target_h {
-                        p = halve_image(&p);
-                        proxy_scale *= 0.5;
-                    }
-                    proxy_opt = Some(p);
-                }
-
                 st.image = Some(full_img);
-                st.proxy = proxy_opt;
-                st.proxy_scale = proxy_scale;
+                st.proxy = None;
+                st.proxy_scale = 1.0;
                 st.display_width = display_width;
                 st.display_height = display_height;
                 st.zoom_level = 0;
@@ -405,47 +409,10 @@ impl ZoomImageElement {
             }
 
             app::redraw();
+            println!("Load time: {:?}", start.elapsed());
         });
 
         self.state.borrow_mut().pending_timeout = Some(handle);
-    }
-}
-
-fn halve_image(buf: &ImageBuffer) -> ImageBuffer {
-    let bpp = get_bpp(buf.depth) as usize;
-    let src_w = buf.width as usize;
-    let src_h = buf.height as usize;
-    let dst_w = (src_w / 2).max(1);
-    let dst_h = (src_h / 2).max(1);
-    let src_stride = src_w * bpp;
-
-    let mut out = vec![0u8; dst_w * dst_h * bpp];
-
-    for y in 0..dst_h {
-        let row0 = (y * 2) * src_stride;
-        let row1 = ((y * 2 + 1).min(src_h - 1)) * src_stride;
-        let dst_row = y * dst_w * bpp;
-
-        for x in 0..dst_w {
-            let col0 = (x * 2) * bpp;
-            let col1 = ((x * 2 + 1).min(src_w - 1)) * bpp;
-            let dst_px = dst_row + x * bpp;
-
-            for c in 0..bpp {
-                let sum = buf.raw_data[row0 + col0 + c] as u16
-                    + buf.raw_data[row0 + col1 + c] as u16
-                    + buf.raw_data[row1 + col0 + c] as u16
-                    + buf.raw_data[row1 + col1 + c] as u16;
-                out[dst_px + c] = ((sum + 2) >> 2) as u8;
-            }
-        }
-    }
-
-    ImageBuffer {
-        raw_data: out,
-        width: dst_w as i32,
-        height: dst_h as i32,
-        depth: buf.depth,
     }
 }
 
@@ -460,5 +427,57 @@ fn get_bpp(depth: ColorDepth) -> i32 {
         ColorDepth::La8 => 2,
         ColorDepth::Rgb8 => 3,
         ColorDepth::Rgba8 => 4,
+    }
+}
+
+use fast_image_resize as fir;
+use fast_image_resize::images::{Image, ImageRef};
+
+fn resize_with_hamming(
+    src_data: &[u8],
+    src_w: u32,
+    src_h: u32,
+    dst_w: u32,
+    dst_h: u32,
+    depth: ColorDepth,
+) -> Option<RgbImage> {
+    let pixel_type = match depth {
+        ColorDepth::L8 => fir::PixelType::U8,
+        ColorDepth::La8 => fir::PixelType::U8x2,
+        ColorDepth::Rgb8 => fir::PixelType::U8x3,
+        ColorDepth::Rgba8 => fir::PixelType::U8x4,
+    };
+
+    let src_image = ImageRef::new(src_w, src_h, src_data, pixel_type).ok()?;
+    let mut dst_image = Image::new(dst_w, dst_h, pixel_type);
+
+    let mut resizer = fir::Resizer::new();
+    let options =
+        fir::ResizeOptions::new().resize_alg(fir::ResizeAlg::Convolution(fir::FilterType::Hamming));
+
+    resizer.resize(&src_image, &mut dst_image, &options).ok()?;
+
+    RgbImage::new(dst_image.buffer(), dst_w as i32, dst_h as i32, depth).ok()
+}
+
+fn draw_letterbox_bars(fx: i32, fy: i32, fw: i32, fh: i32, ix: i32, iy: i32, iw: i32, ih: i32) {
+    let top_h = (iy - fy).max(0);
+    let bottom_y = iy + ih;
+    let bottom_h = ((fy + fh) - bottom_y).max(0);
+    let left_w = (ix - fx).max(0);
+    let right_x = ix + iw;
+    let right_w = ((fx + fw) - right_x).max(0);
+
+    if top_h > 0 {
+        fltk::draw::draw_rect_fill(fx, fy, fw, top_h, Color::Black);
+    }
+    if bottom_h > 0 {
+        fltk::draw::draw_rect_fill(fx, bottom_y, fw, bottom_h, Color::Black);
+    }
+    if left_w > 0 {
+        fltk::draw::draw_rect_fill(fx, iy, left_w, ih, Color::Black);
+    }
+    if right_w > 0 {
+        fltk::draw::draw_rect_fill(right_x, iy, right_w, ih, Color::Black);
     }
 }

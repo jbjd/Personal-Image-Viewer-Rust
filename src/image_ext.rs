@@ -5,7 +5,8 @@ use image::DynamicImage;
 
 pub fn open_image<P: AsRef<Path>>(path: P) -> Result<DynamicImage, Box<dyn error::Error>> {
     let result: Result<DynamicImage, Box<dyn error::Error>> = (|| {
-        Ok(image::ImageReader::open(path)?
+        let bytes = std::fs::read(path)?;
+        Ok(image::ImageReader::new(std::io::Cursor::new(bytes))
             .with_guessed_format()?
             .decode()?)
     })();
