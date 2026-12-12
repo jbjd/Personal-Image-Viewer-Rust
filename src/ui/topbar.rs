@@ -1,3 +1,4 @@
+use fltk::app;
 use fltk::button::Button;
 use fltk::enums::{Color, ColorDepth, Damage, Event, FrameType};
 use fltk::frame::Frame;
@@ -49,8 +50,10 @@ impl Topbar {
         let exit_button_x = parent_width - icon_height;
         let minify_button_x = exit_button_x - icon_height;
 
-        let exit_button = Self::make_hover_button(exit_button_x, icon_height);
-        let minify_button = Self::make_hover_button(minify_button_x, icon_height);
+        let exit_button = Self::make_hover_button(exit_button_x, icon_height, |_| app::quit());
+        let minify_button = Self::make_hover_button(minify_button_x, icon_height, |b| {
+            b.window().map(|mut w| w.iconize());
+        });
 
         group.end();
 
@@ -83,8 +86,11 @@ impl Topbar {
         }
     }
 
+    //     fn set_callback<F>(&mut self, mut cb: F)
+    // where
+    //     F: FnMut(&mut Self) + 'static,
     // TODO: Refactor into icon factory, these are placeholder
-    fn make_hover_button(x: i32, size: i32) -> Button {
+    fn make_hover_button<F: FnMut(&mut Button) + 'static>(x: i32, size: i32, cb: F) -> Button {
         let normal_color = Color::from_rgb(75, 85, 99);
         let hover_color = Color::from_rgb(59, 130, 246);
 
@@ -111,7 +117,7 @@ impl Topbar {
             _ => false,
         });
 
-        button.set_callback(|_| {}); // TODO: Callbacks
+        button.set_callback(cb);
         button
     }
 

@@ -175,14 +175,14 @@ impl ZoomImageElement {
                 true
             }
             Event::Push => {
-                let mut callback = event_state_source.borrow_mut().on_click.take();
-                if let Some(ref mut f) = callback {
+                let mut cb = event_state_source.borrow_mut().on_click.take();
+                if let Some(ref mut f) = cb {
                     f();
                 }
 
                 let mut st = event_state_source.borrow_mut();
                 if st.on_click.is_none() {
-                    st.on_click = callback;
+                    st.on_click = cb;
                 }
                 true
             }
@@ -196,8 +196,8 @@ impl ZoomImageElement {
         }
     }
 
-    pub fn set_on_click<F: FnMut() + 'static>(&mut self, callback: F) {
-        self.state.borrow_mut().on_click = Some(Box::new(callback));
+    pub fn set_on_click<F: FnMut() + 'static>(&mut self, cb: F) {
+        self.state.borrow_mut().on_click = Some(Box::new(cb));
     }
 
     /// Cancels any pending scheduled load that hasn't started yet.
