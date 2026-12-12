@@ -35,7 +35,6 @@ struct ImageState {
     image: Option<ImageBuffer>,
     resizer: fir::Resizer,
     dst_buf: Vec<u8>,
-    scratch_buf: Vec<u8>,
     display_width: i32,
     display_height: i32,
     zoom_level: i32,
@@ -64,7 +63,6 @@ impl ZoomImageElement {
             image: None,
             resizer: fir::Resizer::new(),
             dst_buf: Vec::new(),
-            scratch_buf: Vec::new(),
             display_width: 0,
             display_height: 0,
             zoom_level: 0,
@@ -128,13 +126,12 @@ impl ZoomImageElement {
                 }
             }
 
-            // Slow path: crop (if needed) and SIMD-resize directly to (dst_w, dst_h) with Hamming
+            // Slow path: zero-copy crop + SIMD Hamming resize directly to (dst_w, dst_h)
             let created_rgb = {
                 let ImageState {
                     image: Some(image),
                     resizer,
                     dst_buf,
-                    scratch_buf,
                     ..
                 } = &mut *draw_state
                 else {
@@ -161,33 +158,24 @@ impl ZoomImageElement {
                 let is_uncropped =
                     src_x == 0 && src_y == 0 && src_w == image.width && src_h == image.height;
 
-                let src_slice = if is_uncropped {
-                    image.raw_data.as_slice()
+                let crop = if is_uncropped {
+                    None
                 } else {
-                    let bpp = get_bpp(image.depth);
-                    let stride = (image.width * bpp) as usize;
-                    let row_bytes = (src_w * bpp) as usize;
-                    let needed = (src_w * src_h * bpp) as usize;
-
-                    scratch_buf.clear();
-                    if scratch_buf.capacity() < needed {
-                        scratch_buf.reserve(needed - scratch_buf.len());
-                    }
-
-                    for row in src_y..(src_y + src_h) {
-                        let start = (row as usize * stride) + (src_x as usize * bpp as usize);
-                        scratch_buf.extend_from_slice(&image.raw_data[start..start + row_bytes]);
-                    }
-
-                    scratch_buf.as_slice()
+                    Some(fir::CropBox {
+                        left: src_x as f64,
+                        top: src_y as f64,
+                        width: src_w as f64,
+                        height: src_h as f64,
+                    })
                 };
 
                 resize_with_hamming(
                     resizer,
                     dst_buf,
-                    src_slice,
-                    src_w as u32,
-                    src_h as u32,
+                    &image.raw_data,
+                    image.width as u32,
+                    image.height as u32,
+                    crop,
                     dst_w as u32,
                     dst_h as u32,
                     image.depth,
@@ -439,8 +427,9 @@ fn resize_with_hamming(
     resizer: &mut fir::Resizer,
     dst_buf: &mut Vec<u8>,
     src_data: &[u8],
-    src_w: u32,
-    src_h: u32,
+    full_w: u32,
+    full_h: u32,
+    crop: Option<fir::CropBox>,
     dst_w: u32,
     dst_h: u32,
     depth: ColorDepth,
@@ -463,12 +452,16 @@ fn resize_with_hamming(
         dst_buf.set_len(needed);
     }
 
-    let src_image = ImageRef::new(src_w, src_h, src_data, pixel_type).ok()?;
+    let src_image = ImageRef::new(full_w, full_h, src_data, pixel_type).ok()?;
     let mut dst_image =
         Image::from_slice_u8(dst_w, dst_h, dst_buf.as_mut_slice(), pixel_type).ok()?;
 
-    let options =
+    // #2: Zero-copy crop directly from full image buffer when zoomed in
+    let mut options =
         fir::ResizeOptions::new().resize_alg(fir::ResizeAlg::Convolution(fir::FilterType::Hamming));
+    if let Some(crop_box) = crop {
+        options = options.crop(crop_box.left, crop_box.top, crop_box.width, crop_box.height);
+    }
 
     resizer.resize(&src_image, &mut dst_image, &options).ok()?;
 
