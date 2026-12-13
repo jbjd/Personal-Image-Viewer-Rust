@@ -13,6 +13,7 @@ image = { version = "0.25.10", default-features = false, features = [
     "rayon",
 ] }
 fast_image_resize = { version = "6.2.0", features = ["image", "rayon"] }
+turbojpeg = { version = "1.5", features = ["image"] }
 log = { version = "0.4.35", optional = true }
 
 [target.'cfg(windows)'.dependencies.windows]

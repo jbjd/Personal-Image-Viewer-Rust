@@ -3,9 +3,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use fast_image_resize as fir;
-use fast_image_resize::images::{Image, ImageRef};
 use fltk::app::{self, MouseButton, TimeoutHandle};
-use fltk::enums::{Color, ColorDepth, Event};
+use fltk::enums::{Color, Event};
 use fltk::frame::Frame;
 use fltk::image::{RgbImage, RgbScaling};
 use fltk::prelude::*;
@@ -177,18 +176,9 @@ impl ZoomImageElement {
                     })
                 };
 
-                resize_with_hamming(
-                    resizer,
-                    dst_buf,
-                    &image.data,
-                    image.width as u32,
-                    image.height as u32,
-                    crop,
-                    dst_w as u32,
-                    dst_h as u32,
-                    image.depth,
-                )
-                .map(|rgb| (rgb, dst_w, dst_h, offset_x, offset_y))
+                image
+                    .render_with_hamming(resizer, dst_buf, crop, dst_w as u32, dst_h as u32)
+                    .map(|rgb| (rgb, dst_w, dst_h, offset_x, offset_y))
             };
 
             if let Some((mut rgb, dst_w, dst_h, offset_x, offset_y)) = hammed_rgb {
@@ -406,15 +396,6 @@ fn get_zoom_factor(zoom_level: i32) -> f32 {
     return ZOOM_FACTOR.powi(zoom_level);
 }
 
-fn get_bpp(depth: ColorDepth) -> i32 {
-    match depth {
-        ColorDepth::L8 => 1,
-        ColorDepth::La8 => 2,
-        ColorDepth::Rgb8 => 3,
-        ColorDepth::Rgba8 => 4,
-    }
-}
-
 fn bound_image_state(image_state: &mut RefMut<ImageState>, f: &Frame) {
     let Some(image) = &image_state.image else {
         return;
@@ -439,49 +420,4 @@ fn bound_image_state(image_state: &mut RefMut<ImageState>, f: &Frame) {
 
     image_state.x = image_state.x.clamp(min_x, max_x);
     image_state.y = image_state.y.clamp(min_y, max_y);
-}
-
-fn resize_with_hamming(
-    resizer: &mut fir::Resizer,
-    dst_buf: &mut Vec<u8>,
-    src_data: &[u8],
-    full_w: u32,
-    full_h: u32,
-    crop: Option<fir::CropBox>,
-    dst_w: u32,
-    dst_h: u32,
-    depth: ColorDepth,
-) -> Option<RgbImage> {
-    let pixel_type = match depth {
-        ColorDepth::L8 => fir::PixelType::U8,
-        ColorDepth::La8 => fir::PixelType::U8x2,
-        ColorDepth::Rgb8 => fir::PixelType::U8x3,
-        ColorDepth::Rgba8 => fir::PixelType::U8x4,
-    };
-
-    let bpp = get_bpp(depth) as usize;
-    let needed = (dst_w as usize) * (dst_h as usize) * bpp;
-    dst_buf.clear();
-    if dst_buf.capacity() < needed {
-        dst_buf.reserve(needed - dst_buf.len());
-    }
-    // SAFETY: fast_image_resize writes all `needed` bytes of `dst_image`
-    unsafe {
-        dst_buf.set_len(needed);
-    }
-
-    let src_image = ImageRef::new(full_w, full_h, src_data, pixel_type).ok()?;
-    let mut dst_image =
-        Image::from_slice_u8(dst_w, dst_h, dst_buf.as_mut_slice(), pixel_type).ok()?;
-
-    // #2: Zero-copy crop directly from full image buffer when zoomed in
-    let mut options =
-        fir::ResizeOptions::new().resize_alg(fir::ResizeAlg::Convolution(fir::FilterType::Hamming));
-    if let Some(crop_box) = crop {
-        options = options.crop(crop_box.left, crop_box.top, crop_box.width, crop_box.height);
-    }
-
-    resizer.resize(&src_image, &mut dst_image, &options).ok()?;
-
-    RgbImage::new(dst_buf, dst_w as i32, dst_h as i32, depth).ok()
 }
