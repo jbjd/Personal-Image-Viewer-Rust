@@ -9,15 +9,15 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::UI::Shell::StrCmpW;
 use windows::core::PCWSTR;
 
-use crate::log_ext;
 use crate::os::shared::has_valid_ext;
+use crate::utils::piv_logger;
 
 /// Returns an OS native sorted Vec of files in provided dir path
 pub fn get_files_in_folder(dir: &Path) -> Vec<OsString> {
     let mut files = Vec::new();
 
     let pattern = &dir.join("*.*").into_os_string();
-    log_ext::info!("WinAPI File search pattern: {:?}", pattern);
+    piv_logger::info!("WinAPI File search pattern: {:?}", pattern);
     let pattern_wide: Vec<u16> = os_str_to_wide(pattern);
 
     let mut find_data = WIN32_FIND_DATAW::default();

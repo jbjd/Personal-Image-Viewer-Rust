@@ -3,6 +3,8 @@ use std::path::Path;
 
 use image::DynamicImage;
 
+use crate::utils::piv_logger;
+
 pub fn open_image<P: AsRef<Path>>(path: P) -> Result<DynamicImage, Box<dyn error::Error>> {
     let result: Result<DynamicImage, Box<dyn error::Error>> = (|| {
         let bytes = std::fs::read(path)?;
@@ -14,7 +16,7 @@ pub fn open_image<P: AsRef<Path>>(path: P) -> Result<DynamicImage, Box<dyn error
     match result {
         Ok(i) => Ok(normalize_image(i)),
         Err(e) => {
-            crate::log_ext::warning!("Failed to open image file: {}", e);
+            piv_logger::warning!("Failed to open image file: {}", e);
             Err(e)
         }
     }
