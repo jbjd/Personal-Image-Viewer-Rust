@@ -1,7 +1,9 @@
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, RefCell, RefMut};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use fast_image_resize as fir;
+use fast_image_resize::images::{Image, ImageRef};
 use fltk::app::{self, MouseButton, TimeoutHandle};
 use fltk::enums::{Color, ColorDepth, Event};
 use fltk::frame::Frame;
@@ -29,6 +31,8 @@ struct CachedRender {
     zoom_level: i32,
     x: i32,
     y: i32,
+    offset_x: i32,
+    offset_y: i32,
     dst_w: i32,
     dst_h: i32,
     scaled_img: RgbImage,
@@ -89,7 +93,7 @@ impl ZoomImageElement {
 
             fltk::draw::draw_rect_fill(frame_x, frame_y, frame_width, frame_height, Color::Black);
 
-            let (img_width, img_height) = match &draw_state.image {
+            let (img_width, _) = match &draw_state.image {
                 Some(image) => (image.width, image.height),
                 None => return,
             };
@@ -97,18 +101,12 @@ impl ZoomImageElement {
             let zoom_level: i32 = draw_state.zoom_level;
             let x = draw_state.x;
             let y = draw_state.y;
-            let scale = draw_state.current_scale(img_width);
 
-            let scaled_w = (img_width as f32 * scale).round() as i32;
-            let scaled_h = (img_height as f32 * scale).round() as i32;
-            let top_left_x = x - (scaled_w / 2);
-            let top_left_y = y - (scaled_h / 2);
-
-            // Fast path: reuse cached RgbImage if zoom level and coords where the same
+            // Fast path: reuse cached RgbImage if zoom level and coords are the same
             if let Some(cached) = &mut draw_state.cached {
                 if cached.zoom_level == zoom_level && cached.x == x && cached.y == y {
-                    let draw_x = frame_x + top_left_x.max(0);
-                    let draw_y = frame_y + top_left_y.max(0);
+                    let draw_x = frame_x + cached.offset_x;
+                    let draw_y = frame_y + cached.offset_y;
 
                     cached
                         .scaled_img
@@ -117,8 +115,9 @@ impl ZoomImageElement {
                 }
             }
 
-            // Slow path: zero-copy crop + Hamming resize directly to destination size
-            let hammed_rgb: Option<(RgbImage, i32, i32)> = {
+            // Slow path: zero-copy crop + Hamming resize directly to visible destination size
+            let hammed_rgb: Option<(RgbImage, i32, i32, i32, i32)> = {
+                let scale = draw_state.current_scale(img_width);
                 let ImageState {
                     image: Some(image),
                     resizer,
@@ -129,36 +128,53 @@ impl ZoomImageElement {
                     return;
                 };
 
-                // Convert screen-space center (x, y) into image-space crop coordinates
-                let crop_x = if top_left_x < 0 {
-                    (-top_left_x as f32 / scale).floor() as i32
+                // Image-space top-left crop coordinates
+                let crop_x = if x < 0 {
+                    (-x as f32 / scale).floor() as i32
                 } else {
                     0
                 };
-                let crop_y = if top_left_y < 0 {
-                    (-top_left_y as f32 / scale).floor() as i32
+                let crop_y = if y < 0 {
+                    (-y as f32 / scale).floor() as i32
                 } else {
                     0
                 };
 
-                // Calculate how much of the frame is actually covered by the image
-                let visible_frame_w = frame_width - top_left_x.max(0);
-                let visible_frame_h = frame_height - top_left_y.max(0);
+                // Preserve sub-pixel alignment when panning across zoomed-in pixels
+                let offset_x = if x < 0 {
+                    x + (crop_x as f32 * scale).round() as i32
+                } else {
+                    x
+                };
+                let offset_y = if y < 0 {
+                    y + (crop_y as f32 * scale).round() as i32
+                } else {
+                    y
+                };
 
+                // How much of the frame is available from the draw origin to the right/bottom edge
+                let visible_frame_w = frame_width - offset_x;
+                let visible_frame_h = frame_height - offset_y;
+
+                // Source pixels needed to cover the visible frame, clamped to image bounds
                 let src_w =
                     ((visible_frame_w as f32 / scale).ceil() as i32).min(image.width - crop_x);
                 let src_h =
                     ((visible_frame_h as f32 / scale).ceil() as i32).min(image.height - crop_y);
 
-                // This should never happen...
-                if src_w <= 0 || src_h <= 0 {
+                if src_w <= 0 || src_h <= 0 || visible_frame_w <= 0 || visible_frame_h <= 0 {
                     return;
                 }
 
+                // Destination size must match the exact scaled dimensions of `src_w` x `src_h`
                 let dst_w = (src_w as f32 * scale).round().max(1.0) as i32;
                 let dst_h = (src_h as f32 * scale).round().max(1.0) as i32;
 
-                let crop = if zoom_level == 0 {
+                // Always apply the crop box whenever the image is panned or larger than the frame
+                let is_full_image =
+                    crop_x == 0 && crop_y == 0 && src_w == image.width && src_h == image.height;
+
+                let crop = if is_full_image {
                     None
                 } else {
                     Some(fir::CropBox {
@@ -180,12 +196,12 @@ impl ZoomImageElement {
                     dst_h as u32,
                     image.depth,
                 )
-                .map(|rgb| (rgb, dst_w, dst_h))
+                .map(|rgb| (rgb, dst_w, dst_h, offset_x, offset_y))
             };
 
-            if let Some((mut rgb, dst_w, dst_h)) = hammed_rgb {
-                let draw_x = frame_x + top_left_x.max(0);
-                let draw_y = frame_y + top_left_y.max(0);
+            if let Some((mut rgb, dst_w, dst_h, offset_x, offset_y)) = hammed_rgb {
+                let draw_x = frame_x + offset_x;
+                let draw_y = frame_y + offset_y;
 
                 rgb.draw(draw_x, draw_y, dst_w, dst_h);
 
@@ -193,6 +209,8 @@ impl ZoomImageElement {
                     zoom_level,
                     x,
                     y,
+                    offset_x,
+                    offset_y,
                     dst_w,
                     dst_h,
                     scaled_img: rgb,
@@ -200,12 +218,18 @@ impl ZoomImageElement {
             }
         });
 
+        let mut mouse_coords = (0, 0);
         let event_state_source = state.clone();
-        frame.handle(move |_f, ev| match ev {
+        frame.handle(move |f, ev| match ev {
             Event::MouseWheel => {
                 if !is_right_mouse_held() {
                     return false;
                 }
+                let mut event_state = event_state_source.borrow_mut();
+                let (img_width, img_height) = match &event_state.image {
+                    Some(img) => (img.width, img.height),
+                    None => return false,
+                };
 
                 let zoom_level_change = match app::event_dy() {
                     app::MouseWheel::Up => 1,
@@ -213,21 +237,38 @@ impl ZoomImageElement {
                     _ => return false,
                 };
 
-                if let Ok(mut event_state) = event_state_source.try_borrow_mut() {
-                    let new_zoom_level = event_state.zoom_level + zoom_level_change;
+                let new_zoom_level = event_state.zoom_level + zoom_level_change;
 
-                    if new_zoom_level < 0 || new_zoom_level > event_state.max_zoom_level {
-                        return true;
-                    }
-
-                    event_state.zoom_level = new_zoom_level;
-                    event_state.cached = None;
+                if new_zoom_level < 0 || new_zoom_level > event_state.max_zoom_level {
+                    return true;
                 }
+
+                let old_scale = event_state.current_scale(img_width);
+                event_state.zoom_level = new_zoom_level;
+                event_state.cached = None;
+                let new_scale = event_state.current_scale(img_width);
+
+                // TODO: Consider zooming at mouse instead of center of image?
+                let dx: i32 = ((img_width as f32 * new_scale) - (img_width as f32 * old_scale))
+                    .round() as i32;
+                let dy: i32 = ((img_height as f32 * new_scale) - (img_height as f32 * old_scale))
+                    .round() as i32;
+
+                event_state.x -= dx / 2;
+                event_state.y -= dy / 2;
+
+                bound_image_state(&mut event_state, f);
+
+                drop(event_state);
                 app::redraw();
                 true
             }
 
             Event::Push => {
+                if app::event_mouse_button() == MouseButton::Right {
+                    mouse_coords = app::event_coords();
+                    return true;
+                }
                 if app::event_mouse_button() != MouseButton::Left {
                     return false;
                 }
@@ -249,6 +290,29 @@ impl ZoomImageElement {
                 if st.on_click.is_none() {
                     st.on_click = Some(f);
                 }
+                true
+            }
+
+            Event::Drag => {
+                if !is_right_mouse_held() {
+                    return false;
+                }
+                let new_mouse_coords = app::event_coords();
+                let (dx, dy) = (
+                    new_mouse_coords.0 - mouse_coords.0,
+                    new_mouse_coords.1 - mouse_coords.1,
+                );
+                mouse_coords = new_mouse_coords;
+
+                let mut event_state = event_state_source.borrow_mut();
+
+                event_state.x += dx;
+                event_state.y += dy;
+
+                bound_image_state(&mut event_state, f);
+
+                drop(event_state);
+                app::redraw();
                 true
             }
             _ => false,
@@ -365,8 +429,8 @@ impl ZoomImageElement {
                 st.display_height = display_height;
                 st.zoom_level = 0;
                 st.max_zoom_level = DEFAULT_MAX_ZOOM_LEVEL;
-                st.x = frame_x + (frame_width / 2);
-                st.y = frame_y + (frame_height / 2);
+                st.x = frame_x + (frame_width / 2) - (display_width / 2);
+                st.y = frame_y + (frame_height / 2) - (display_height / 2);
                 st.cached = None;
             } else {
                 piv_logger::warning!("Failed to borrow state, can't update image");
@@ -402,8 +466,31 @@ fn get_bpp(depth: ColorDepth) -> i32 {
     }
 }
 
-use fast_image_resize as fir;
-use fast_image_resize::images::{Image, ImageRef};
+fn bound_image_state(image_state: &mut RefMut<ImageState>, f: &Frame) {
+    let Some(image) = &image_state.image else {
+        return;
+    };
+
+    let frame_width = f.w();
+    let frame_height = f.h();
+
+    // Always compute exact scaled size for the current zoom level
+    let scale = image_state.current_scale(image.width);
+    let display_width = (image.width as f32 * scale).round() as i32;
+    let display_height = (image.height as f32 * scale).round() as i32;
+
+    // Account for 1 source pixel of floor/ceil rounding slack on the negative edges
+    let slack = scale.ceil() as i32;
+
+    let min_x = -display_width - slack;
+    let max_x = frame_width;
+
+    let min_y = -display_height - slack;
+    let max_y = frame_height;
+
+    image_state.x = image_state.x.clamp(min_x, max_x);
+    image_state.y = image_state.y.clamp(min_y, max_y);
+}
 
 fn resize_with_hamming(
     resizer: &mut fir::Resizer,
