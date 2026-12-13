@@ -9,9 +9,8 @@ use fltk::enums::{Color, ColorDepth, Event};
 use fltk::frame::Frame;
 use fltk::image::{RgbImage, RgbScaling};
 use fltk::prelude::*;
-use image::DynamicImage;
 
-use crate::image_ext;
+use crate::image_ext::{self, PivImage};
 use crate::utils::fltk_ext::is_right_mouse_held;
 use crate::utils::piv_logger;
 
@@ -19,13 +18,6 @@ use crate::utils::piv_logger;
 // TODO: File seems like it should be split, a UI part and an image load part
 
 const DEFAULT_MAX_ZOOM_LEVEL: i32 = 16;
-
-struct ImageBuffer {
-    raw_data: Vec<u8>,
-    width: i32,
-    height: i32,
-    depth: ColorDepth,
-}
 
 struct CachedRender {
     zoom_level: i32,
@@ -39,7 +31,7 @@ struct CachedRender {
 }
 
 struct ImageState {
-    image: Option<ImageBuffer>,
+    image: Option<PivImage>,
     resizer: fir::Resizer,
     dst_buf: Vec<u8>,
     display_width: i32,
@@ -188,7 +180,7 @@ impl ZoomImageElement {
                 resize_with_hamming(
                     resizer,
                     dst_buf,
-                    &image.raw_data,
+                    &image.data,
                     image.width as u32,
                     image.height as u32,
                     crop,
@@ -362,7 +354,7 @@ impl ZoomImageElement {
 
             timeout_ref.set(None);
 
-            let Ok(dynamic_image) = image_ext::open_image(&path) else {
+            let Ok(piv_image) = image_ext::open_image(&path) else {
                 if exit_on_load_failure {
                     app::quit();
                 }
@@ -373,58 +365,15 @@ impl ZoomImageElement {
                 return;
             }
 
-            let (raw_data, width, height, depth) = match dynamic_image {
-                DynamicImage::ImageLuma8(i) => {
-                    let (w, h) = i.dimensions();
-                    (i.into_raw(), w as i32, h as i32, ColorDepth::L8)
-                }
-                DynamicImage::ImageLumaA8(i) => {
-                    let (w, h) = i.dimensions();
-                    (i.into_raw(), w as i32, h as i32, ColorDepth::La8)
-                }
-                DynamicImage::ImageRgb8(i) => {
-                    let (w, h) = i.dimensions();
-                    (i.into_raw(), w as i32, h as i32, ColorDepth::Rgb8)
-                }
-                DynamicImage::ImageRgba8(i) => {
-                    let (w, h) = i.dimensions();
-                    (i.into_raw(), w as i32, h as i32, ColorDepth::Rgba8)
-                }
-                DynamicImage::ImageLuma16(_) => {
-                    let luma = dynamic_image.to_luma8();
-                    let (w, h) = luma.dimensions();
-                    (luma.into_raw(), w as i32, h as i32, ColorDepth::L8)
-                }
-                DynamicImage::ImageLumaA16(_) => {
-                    let luma_alpha = dynamic_image.to_luma_alpha8();
-                    let (w, h) = luma_alpha.dimensions();
-                    (luma_alpha.into_raw(), w as i32, h as i32, ColorDepth::La8)
-                }
-                _ => {
-                    if dynamic_image.has_alpha() {
-                        let rgba = dynamic_image.into_rgba8();
-                        let (w, h) = rgba.dimensions();
-                        (rgba.into_raw(), w as i32, h as i32, ColorDepth::Rgba8)
-                    } else {
-                        let rgb = dynamic_image.into_rgb8();
-                        let (w, h) = rgb.dimensions();
-                        (rgb.into_raw(), w as i32, h as i32, ColorDepth::Rgb8)
-                    }
-                }
-            };
-
             if let Ok(mut st) = state_ref.try_borrow_mut() {
-                let (display_width, display_height) =
-                    image_ext::fit_dimensions_to_screen(width, height, frame_width, frame_height);
+                let (display_width, display_height) = image_ext::fit_dimensions_to_screen(
+                    piv_image.width,
+                    piv_image.height,
+                    frame_width,
+                    frame_height,
+                );
 
-                let full_img = ImageBuffer {
-                    raw_data,
-                    width,
-                    height,
-                    depth,
-                };
-
-                st.image = Some(full_img);
+                st.image = Some(piv_image);
                 st.display_width = display_width;
                 st.display_height = display_height;
                 st.zoom_level = 0;
