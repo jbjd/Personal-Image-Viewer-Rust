@@ -27,8 +27,8 @@ struct ImageBuffer {
 
 struct CachedRender {
     zoom_level: i32,
-    src_x: i32,
-    src_y: i32,
+    x: i32,
+    y: i32,
     dst_w: i32,
     dst_h: i32,
     scaled_img: RgbImage,
@@ -42,8 +42,8 @@ struct ImageState {
     display_height: i32,
     zoom_level: i32,
     max_zoom_level: i32,
-    offset_x: f32,
-    offset_y: f32,
+    x: i32,
+    y: i32,
     cached: Option<CachedRender>,
     on_click: Option<Box<dyn FnMut()>>,
 }
@@ -71,55 +71,54 @@ impl ZoomImageElement {
             zoom_level: 0,
             // TODO: calc max
             max_zoom_level: DEFAULT_MAX_ZOOM_LEVEL,
-            offset_x: 0.0,
-            offset_y: 0.0,
+            x: 0,
+            y: 0,
             cached: None,
             on_click: None,
         }));
         let generation = Rc::new(Cell::new(0));
 
-        // 1. Setup Custom Draw with 1-Frame Scaled Image Cache
         let draw_state_source = state.clone();
         frame.draw(move |f| {
-            let start = std::time::Instant::now();
             let mut draw_state = draw_state_source.borrow_mut();
 
-            fltk::draw::draw_rect_fill(f.x(), f.y(), f.w(), f.h(), Color::Black);
+            let frame_x = f.x();
+            let frame_y = f.y();
+            let frame_width = f.w();
+            let frame_height = f.h();
 
-            let (img_width, _) = match &draw_state.image {
+            fltk::draw::draw_rect_fill(frame_x, frame_y, frame_width, frame_height, Color::Black);
+
+            let (img_width, img_height) = match &draw_state.image {
                 Some(image) => (image.width, image.height),
                 None => return,
             };
 
-            let base_scale = if draw_state.display_width > 0 && img_width > 0 {
-                draw_state.display_width as f32 / img_width as f32
-            } else {
-                1.0
-            };
-
             let zoom_level: i32 = draw_state.zoom_level;
-            let scale = base_scale * get_zoom_factor(zoom_level);
+            let x = draw_state.x;
+            let y = draw_state.y;
+            let scale = draw_state.current_scale(img_width);
 
-            let src_x = draw_state.offset_x.max(0.0) as i32;
-            let src_y = draw_state.offset_y.max(0.0) as i32;
-            let frame_width = f.w();
-            let frame_height = f.h();
+            let scaled_w = (img_width as f32 * scale).round() as i32;
+            let scaled_h = (img_height as f32 * scale).round() as i32;
+            let top_left_x = x - (scaled_w / 2);
+            let top_left_y = y - (scaled_h / 2);
 
-            // Fast path: reuse cached RgbImage if zoom, offset, and viewport size haven't changed
-            if let Some(cache) = &mut draw_state.cached {
-                if cache.zoom_level == zoom_level && cache.src_x == src_x && cache.src_y == src_y {
-                    let draw_x = f.x() + (frame_width - cache.dst_w) / 2;
-                    let draw_y = f.y() + (frame_height - cache.dst_h) / 2;
+            // Fast path: reuse cached RgbImage if zoom level and coords where the same
+            if let Some(cached) = &mut draw_state.cached {
+                if cached.zoom_level == zoom_level && cached.x == x && cached.y == y {
+                    let draw_x = frame_x + top_left_x.max(0);
+                    let draw_y = frame_y + top_left_y.max(0);
 
-                    cache
+                    cached
                         .scaled_img
-                        .draw(draw_x, draw_y, cache.dst_w, cache.dst_h);
+                        .draw(draw_x, draw_y, cached.dst_w, cached.dst_h);
                     return;
                 }
             }
 
-            // Slow path: zero-copy crop + SIMD Hamming resize directly to (dst_w, dst_h)
-            let created_rgb = {
+            // Slow path: zero-copy crop + Hamming resize directly to destination size
+            let hammed_rgb: Option<(RgbImage, i32, i32)> = {
                 let ImageState {
                     image: Some(image),
                     resizer,
@@ -130,32 +129,41 @@ impl ZoomImageElement {
                     return;
                 };
 
-                let src_w = ((frame_width as f32 / scale).ceil() as i32).min(image.width - src_x);
-                let src_h = ((frame_height as f32 / scale).ceil() as i32).min(image.height - src_y);
+                // Convert screen-space center (x, y) into image-space crop coordinates
+                let crop_x = if top_left_x < 0 {
+                    (-top_left_x as f32 / scale).floor() as i32
+                } else {
+                    0
+                };
+                let crop_y = if top_left_y < 0 {
+                    (-top_left_y as f32 / scale).floor() as i32
+                } else {
+                    0
+                };
 
+                // Calculate how much of the frame is actually covered by the image
+                let visible_frame_w = frame_width - top_left_x.max(0);
+                let visible_frame_h = frame_height - top_left_y.max(0);
+
+                let src_w =
+                    ((visible_frame_w as f32 / scale).ceil() as i32).min(image.width - crop_x);
+                let src_h =
+                    ((visible_frame_h as f32 / scale).ceil() as i32).min(image.height - crop_y);
+
+                // This should never happen...
                 if src_w <= 0 || src_h <= 0 {
-                    fltk::draw::draw_rect_fill(
-                        f.x(),
-                        f.y(),
-                        frame_width,
-                        frame_height,
-                        Color::Black,
-                    );
                     return;
                 }
 
                 let dst_w = (src_w as f32 * scale).round().max(1.0) as i32;
                 let dst_h = (src_h as f32 * scale).round().max(1.0) as i32;
 
-                let is_uncropped =
-                    src_x == 0 && src_y == 0 && src_w == image.width && src_h == image.height;
-
-                let crop = if is_uncropped {
+                let crop = if zoom_level == 0 {
                     None
                 } else {
                     Some(fir::CropBox {
-                        left: src_x as f64,
-                        top: src_y as f64,
+                        left: crop_x as f64,
+                        top: crop_y as f64,
                         width: src_w as f64,
                         height: src_h as f64,
                     })
@@ -175,37 +183,29 @@ impl ZoomImageElement {
                 .map(|rgb| (rgb, dst_w, dst_h))
             };
 
-            if let Some((mut rgb, dst_w, dst_h)) = created_rgb {
-                let draw_x = f.x() + (frame_width - dst_w) / 2;
-                let draw_y = f.y() + (frame_height - dst_h) / 2;
+            if let Some((mut rgb, dst_w, dst_h)) = hammed_rgb {
+                let draw_x = frame_x + top_left_x.max(0);
+                let draw_y = frame_y + top_left_y.max(0);
 
                 rgb.draw(draw_x, draw_y, dst_w, dst_h);
 
                 draw_state.cached = Some(CachedRender {
                     zoom_level,
-                    src_x,
-                    src_y,
+                    x,
+                    y,
                     dst_w,
                     dst_h,
                     scaled_img: rgb,
                 });
             }
-
-            println!("Draw time: {:?}", start.elapsed());
         });
 
-        // 2. Setup Mouse Wheel Zoom
         let event_state_source = state.clone();
-        frame.handle(move |f, ev| match ev {
+        frame.handle(move |_f, ev| match ev {
             Event::MouseWheel => {
                 if !is_right_mouse_held() {
                     return false;
                 }
-                let mut event_state = event_state_source.borrow_mut();
-                let (img_width, img_height) = match &event_state.image {
-                    Some(img) => (img.width, img.height),
-                    None => return false,
-                };
 
                 let zoom_level_change = match app::event_dy() {
                     app::MouseWheel::Up => 1,
@@ -213,43 +213,16 @@ impl ZoomImageElement {
                     _ => return false,
                 };
 
-                let new_zoom_level = event_state.zoom_level + zoom_level_change;
+                if let Ok(mut event_state) = event_state_source.try_borrow_mut() {
+                    let new_zoom_level = event_state.zoom_level + zoom_level_change;
 
-                if new_zoom_level < 0 || new_zoom_level > event_state.max_zoom_level {
-                    return true;
+                    if new_zoom_level < 0 || new_zoom_level > event_state.max_zoom_level {
+                        return true;
+                    }
+
+                    event_state.zoom_level = new_zoom_level;
+                    event_state.cached = None;
                 }
-
-                let base_scale = if event_state.display_width > 0 && img_width > 0 {
-                    event_state.display_width as f32 / img_width as f32
-                } else {
-                    1.0
-                };
-
-                let old_scale = base_scale * get_zoom_factor(event_state.zoom_level);
-                event_state.zoom_level = new_zoom_level;
-                let new_scale = base_scale * get_zoom_factor(new_zoom_level);
-
-                let frame_width = f.w() as f32;
-                let frame_height = f.h() as f32;
-                let img_w = img_width as f32;
-                let img_h = img_height as f32;
-
-                // Keep the center of the visible image fixed
-                let old_vis_w = (frame_width / old_scale).min(img_w);
-                let old_vis_h = (frame_height / old_scale).min(img_h);
-                let center_x = event_state.offset_x + old_vis_w / 2.0;
-                let center_y = event_state.offset_y + old_vis_h / 2.0;
-
-                let new_vis_w = (frame_width / new_scale).min(img_w);
-                let new_vis_h = (frame_height / new_scale).min(img_h);
-
-                event_state.offset_x =
-                    (center_x - new_vis_w / 2.0).clamp(0.0, (img_w - new_vis_w).max(0.0));
-                event_state.offset_y =
-                    (center_y - new_vis_h / 2.0).clamp(0.0, (img_h - new_vis_h).max(0.0));
-                event_state.cached = None;
-
-                drop(event_state);
                 app::redraw();
                 true
             }
@@ -312,6 +285,8 @@ impl ZoomImageElement {
         let state_ref = self.state.clone();
         let timeout_ref = self.image_load_timeout.clone();
 
+        let frame_x = self.frame.x();
+        let frame_y = self.frame.y();
         let frame_width = self.frame.w();
         let frame_height = self.frame.h();
 
@@ -390,18 +365,26 @@ impl ZoomImageElement {
                 st.display_height = display_height;
                 st.zoom_level = 0;
                 st.max_zoom_level = DEFAULT_MAX_ZOOM_LEVEL;
-                st.offset_x = 0.0;
-                st.offset_y = 0.0;
+                st.x = frame_x + (frame_width / 2);
+                st.y = frame_y + (frame_height / 2);
                 st.cached = None;
             } else {
                 piv_logger::warning!("Failed to borrow state, can't update image");
             }
 
             app::redraw();
-            println!("Load time: {:?}", start.elapsed());
+            // Temp flush for timing
+            app::flush();
+            println!("Total time: {:?}", start.elapsed());
         });
 
         self.image_load_timeout.set(Some(handle));
+    }
+}
+
+impl ImageState {
+    fn current_scale(&self, img_width: i32) -> f32 {
+        (self.display_width as f32 / img_width as f32) * get_zoom_factor(self.zoom_level)
     }
 }
 
