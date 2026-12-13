@@ -1,3 +1,3 @@
-pub mod topbar;
+pub mod elements;
+mod icon_factory;
 pub mod utils;
-pub mod zoom_image;
