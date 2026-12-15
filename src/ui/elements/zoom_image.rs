@@ -356,9 +356,7 @@ impl ZoomImageElement {
 
             timeout_ref.set(None);
 
-            let Ok(piv_image) =
-                image_ext::open_image(&path, (frame_width / 2) as u32, (frame_height / 2) as u32)
-            else {
+            let Ok(piv_image) = image_ext::open_image(&path, frame_width, frame_height) else {
                 if exit_on_load_failure {
                     app::quit();
                 }
@@ -370,7 +368,7 @@ impl ZoomImageElement {
             }
 
             if let Ok(mut st) = state_ref.try_borrow_mut() {
-                let (display_width, display_height) = image_ext::fit_dimensions_to_screen(
+                let (display_width, display_height) = image_ext::fit_dimensions(
                     piv_image.width,
                     piv_image.height,
                     frame_width,

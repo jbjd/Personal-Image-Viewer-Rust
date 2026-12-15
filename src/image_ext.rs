@@ -4,44 +4,109 @@ use std::path::Path;
 
 use fast_image_resize as fir;
 use fltk::enums::ColorDepth;
-use image::DynamicImage;
+use image::{DynamicImage, GenericImageView, ImageFormat};
 
 use crate::utils::piv_logger;
 
+// TODO: Make width/height u32?
+
+#[allow(dead_code)]
+pub struct PivImageMetadata {
+    pub original_width: u32,
+    pub original_height: u32,
+    pub format: ImageFormat,
+}
+
+impl PivImageMetadata {
+    pub fn new(original_width: u32, original_height: u32, format: ImageFormat) -> Self {
+        Self {
+            original_width,
+            original_height,
+            format,
+        }
+    }
+}
+
 pub struct PivImage {
     pub data: Vec<u8>,
+    /// Width of image stored in `data`, might differ from original width
     pub width: i32,
+    /// Height of image stored in `data`, might differ from original height
     pub height: i32,
     pub depth: ColorDepth,
+    #[allow(dead_code)]
+    pub metadata: PivImageMetadata,
 }
 
 impl PivImage {
-    pub fn new(data: Vec<u8>, width: i32, height: i32, depth: ColorDepth) -> Self {
+    pub fn new(
+        data: Vec<u8>,
+        width: i32,
+        height: i32,
+        depth: ColorDepth,
+        metadata: PivImageMetadata,
+    ) -> Self {
         Self {
             data,
             width,
             height,
             depth,
+            metadata,
         }
     }
 
-    pub fn from_image(dynamic_image: DynamicImage) -> Self {
-        match dynamic_image {
+    pub fn from_image(
+        dynamic_image: DynamicImage,
+        format: ImageFormat,
+        target_width: i32,
+        target_height: i32,
+    ) -> Result<Self, Box<dyn error::Error>> {
+        let (original_width, original_height) = dynamic_image.dimensions();
+        let metadata = PivImageMetadata::new(original_width, original_height, format);
+
+        let normalized_image =
+            upscale_if_needed(normalize_image(dynamic_image), target_width, target_height)?;
+
+        match normalized_image {
             DynamicImage::ImageLuma8(i) => {
                 let (w, h) = i.dimensions();
-                PivImage::new(i.into_raw(), w as i32, h as i32, ColorDepth::L8)
+                Ok(PivImage::new(
+                    i.into_raw(),
+                    w as i32,
+                    h as i32,
+                    ColorDepth::L8,
+                    metadata,
+                ))
             }
             DynamicImage::ImageLumaA8(i) => {
                 let (w, h) = i.dimensions();
-                PivImage::new(i.into_raw(), w as i32, h as i32, ColorDepth::La8)
+                Ok(PivImage::new(
+                    i.into_raw(),
+                    w as i32,
+                    h as i32,
+                    ColorDepth::La8,
+                    metadata,
+                ))
             }
             DynamicImage::ImageRgb8(i) => {
                 let (w, h) = i.dimensions();
-                PivImage::new(i.into_raw(), w as i32, h as i32, ColorDepth::Rgb8)
+                Ok(PivImage::new(
+                    i.into_raw(),
+                    w as i32,
+                    h as i32,
+                    ColorDepth::Rgb8,
+                    metadata,
+                ))
             }
             DynamicImage::ImageRgba8(i) => {
                 let (w, h) = i.dimensions();
-                PivImage::new(i.into_raw(), w as i32, h as i32, ColorDepth::Rgba8)
+                Ok(PivImage::new(
+                    i.into_raw(),
+                    w as i32,
+                    h as i32,
+                    ColorDepth::Rgba8,
+                    metadata,
+                ))
             }
             _ => panic!("Invalid image format"),
         }
@@ -50,20 +115,25 @@ impl PivImage {
 
 pub fn open_image<P: AsRef<Path>>(
     path: P,
-    min_w: u32,
-    min_h: u32,
+    target_width: i32,
+    target_height: i32,
 ) -> Result<PivImage, Box<dyn error::Error>> {
     let bytes: Vec<u8> = std::fs::read(path)?;
 
-    let img = image::ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()?
-        .decode()
-        .inspect_err(|e| {
-            piv_logger::warning!("Failed to open image file: {}", e);
-        })?;
+    let image_reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
 
-    let img = upscale_if_needed(normalize_image(img), min_w, min_h)?;
-    Ok(PivImage::from_image(img))
+    let format = image_reader.format().ok_or("Bad format")?;
+
+    let decoded_image = image_reader.decode().inspect_err(|e| {
+        piv_logger::warning!("Failed to open image file: {}", e);
+    })?;
+
+    Ok(PivImage::from_image(
+        decoded_image,
+        format,
+        target_width,
+        target_height,
+    )?)
 }
 
 fn normalize_image(dynamic_image: DynamicImage) -> DynamicImage {
@@ -84,23 +154,22 @@ fn normalize_image(dynamic_image: DynamicImage) -> DynamicImage {
     }
 }
 
+// TODO: Clean up function, decide on Lanczos or not
 fn upscale_if_needed(
     img: DynamicImage,
-    min_w: u32,
-    min_h: u32,
+    target_width: i32,
+    target_height: i32,
 ) -> Result<DynamicImage, Box<dyn error::Error>> {
-    let (w, h) = (img.width(), img.height());
+    let w = img.width();
+    let h = img.height();
 
-    // Only upscale if both dimensions are smaller than the minimum threshold
-    // (Use `||` instead of `&&` if you want at least one side to reach `min_w` or `min_h`)
-    if w == 0 || h == 0 || (w >= min_w && h >= min_h) {
+    if w >= (target_width as u32) || h >= (target_height as u32) {
         return Ok(img);
     }
 
-    // Calculate uniform scale factor preserving aspect ratio so image meets min_w x min_h
-    let scale = (min_w as f64 / w as f64).max(min_h as f64 / h as f64);
-    let dst_w = ((w as f64) * scale).round() as u32;
-    let dst_h = ((h as f64) * scale).round() as u32;
+    let (dst_wi, dst_hi) = fit_dimensions(w as i32, h as i32, target_width, target_height);
+    let dst_w = dst_wi as u32;
+    let dst_h = dst_hi as u32;
 
     let (pixel_type, channels) = match &img {
         DynamicImage::ImageLuma8(_) => (fir::PixelType::U8, 1),
@@ -110,9 +179,10 @@ fn upscale_if_needed(
         _ => unreachable!(),
     };
 
-    let src_image = fir::images::ImageRef::new(w, h, img.as_bytes(), pixel_type)?;
+    let src_image = fir::images::ImageRef::new(w, h as u32, img.as_bytes(), pixel_type)?;
     let mut dst_buf = vec![0u8; (dst_w as usize) * (dst_h as usize) * channels];
-    let mut dst_image = fir::images::Image::from_slice_u8(dst_w, dst_h, &mut dst_buf, pixel_type)?;
+    let mut dst_image =
+        fir::images::Image::from_slice_u8(dst_w as u32, dst_h as u32, &mut dst_buf, pixel_type)?;
 
     let mut resizer = fir::Resizer::new();
     let options = fir::ResizeOptions::new()
@@ -140,31 +210,33 @@ fn upscale_if_needed(
     Ok(upscaled)
 }
 
-/// Fits the dimensions of an image to the screen preserving aspect ratio
-pub fn fit_dimensions_to_screen(
+// TODO: Test these
+
+/// Fits the dimensions of an image to target, preserving aspect ratio
+pub fn fit_dimensions(
     width: i32,
     height: i32,
-    screen_width: i32,
-    screen_height: i32,
+    target_width: i32,
+    target_height: i32,
 ) -> (i32, i32) {
-    let fit_width: i32 = fit_width_to_screen_height(width, height, screen_height);
+    let fit_width: i32 = fit_width_to_target_height(width, height, target_height);
 
-    if fit_width <= screen_width {
-        (fit_width, screen_height)
+    if fit_width <= target_width {
+        (fit_width, target_height)
     } else {
         (
-            screen_width,
-            fit_height_to_screen_width(width, height, screen_height),
+            target_width,
+            fit_height_to_target_width(width, height, target_height),
         )
     }
 }
 
-/// Fits the width of an image to the screen height preserving aspect ratio
-fn fit_width_to_screen_height(width: i32, height: i32, screen_height: i32) -> i32 {
-    (width as f32 * (screen_height as f32 / height as f32)).round() as i32
+/// Fits the width of an image to target height, preserving aspect ratio
+fn fit_width_to_target_height(width: i32, height: i32, target_height: i32) -> i32 {
+    (width as f32 * (target_height as f32 / height as f32)).round() as i32
 }
 
-/// Fits the height of an image to the screen width preserving aspect ratio
-fn fit_height_to_screen_width(width: i32, height: i32, screen_width: i32) -> i32 {
-    (height as f32 * (screen_width as f32 / width as f32)).round() as i32
+/// Fits the height of an image to target width, preserving aspect ratio
+fn fit_height_to_target_width(width: i32, height: i32, target_width: i32) -> i32 {
+    (height as f32 * (target_width as f32 / width as f32)).round() as i32
 }
