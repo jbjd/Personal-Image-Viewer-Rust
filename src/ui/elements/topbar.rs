@@ -61,7 +61,9 @@ impl Topbar {
             DEFAULT_ICON_HOVERED_COLOR,
             Some(icon_factory::create_minimize_icon()),
             |b| {
-                b.window().map(|mut w| w.iconize());
+                if let Some(mut w) = b.window() {
+                    w.iconize();
+                }
             },
         );
 
