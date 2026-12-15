@@ -95,16 +95,18 @@ impl ZoomImageElement {
             let y = draw_state.y;
 
             // Fast path: reuse cached RgbImage if zoom level and coords are the same
-            if let Some(cached) = &mut draw_state.cached {
-                if cached.zoom_level == zoom_level && cached.x == x && cached.y == y {
-                    let draw_x = frame_x + cached.offset_x;
-                    let draw_y = frame_y + cached.offset_y;
+            if let Some(cached) = &mut draw_state.cached
+                && cached.zoom_level == zoom_level
+                && cached.x == x
+                && cached.y == y
+            {
+                let draw_x = frame_x + cached.offset_x;
+                let draw_y = frame_y + cached.offset_y;
 
-                    cached
-                        .scaled_img
-                        .draw(draw_x, draw_y, cached.dst_w, cached.dst_h);
-                    return;
-                }
+                cached
+                    .scaled_img
+                    .draw(draw_x, draw_y, cached.dst_w, cached.dst_h);
+                return;
             }
 
             // Slow path: zero-copy crop + Hamming resize directly to visible destination size
@@ -403,7 +405,7 @@ impl ImageState {
 
 fn get_zoom_factor(zoom_level: i32) -> f32 {
     const ZOOM_FACTOR: f32 = 1.25;
-    return ZOOM_FACTOR.powi(zoom_level);
+    ZOOM_FACTOR.powi(zoom_level)
 }
 
 fn get_bpp(depth: ColorDepth) -> i32 {
@@ -462,9 +464,8 @@ fn resize_with_hamming(
     let bpp = get_bpp(depth) as usize;
     let needed = (dst_w as usize) * (dst_h as usize) * bpp;
     dst_buf.clear();
-    if dst_buf.capacity() < needed {
-        dst_buf.reserve(needed - dst_buf.len());
-    }
+    dst_buf.reserve(needed);
+
     // SAFETY: fast_image_resize writes all `needed` bytes of `dst_image`
     unsafe {
         dst_buf.set_len(needed);

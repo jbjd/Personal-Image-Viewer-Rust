@@ -23,8 +23,8 @@ pub fn get_files_in_folder(dir: &Path) -> Vec<OsString> {
     let mut find_data = WIN32_FIND_DATAW::default();
 
     unsafe {
-        let handle =
-            FindFirstFileW(as_pcwstr(&pattern_wide), &mut find_data).expect("FindFirstFile failed");
+        let handle = FindFirstFileW(as_pcwstr(&pattern_wide), &raw mut find_data)
+            .expect("FindFirstFile failed");
         if handle == INVALID_HANDLE_VALUE {
             return files;
         }
@@ -43,12 +43,12 @@ pub fn get_files_in_folder(dir: &Path) -> Vec<OsString> {
                 }
             }
 
-            let result = FindNextFileW(handle, &mut find_data);
-            if result.is_err() {
-                let error = GetLastError();
-                if error != ERROR_NO_MORE_FILES {
+            let next_file_result = FindNextFileW(handle, &raw mut find_data);
+            if let Err(e) = next_file_result {
+                let win_error_code = GetLastError();
+                if win_error_code != ERROR_NO_MORE_FILES {
                     let _ = FindClose(handle);
-                    result.expect("FindNextFile failed");
+                    panic!("FindNextFile failed: {e:?}");
                 }
                 break;
             }
@@ -63,18 +63,18 @@ pub fn get_files_in_folder(dir: &Path) -> Vec<OsString> {
 
         let result = unsafe { StrCmpW(as_pcwstr(&a_wide), as_pcwstr(&b_wide)) };
 
-        return result.cmp(&0);
+        result.cmp(&0)
     });
 
-    return files;
+    files
 }
 
-/// Converts an OsStr to a WinAPI compatible UTF16 wide char array
+/// Converts an `OsStr` to a windows API compatible UTF16 wide char array
 fn os_str_to_wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain(std::iter::once(0)).collect()
 }
 
-/// Makes the wide string into a PCWSTR for WinAPI use
-fn as_pcwstr(wide: &Vec<u16>) -> PCWSTR {
+/// Makes the wide string into a PCWSTR for windows API use
+fn as_pcwstr(wide: &[u16]) -> PCWSTR {
     PCWSTR(wide.as_ptr())
 }

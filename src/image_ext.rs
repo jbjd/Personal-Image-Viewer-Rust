@@ -83,28 +83,31 @@ pub fn open_image<P: AsRef<Path>>(path: P) -> Result<PivImage, Box<dyn error::Er
     }
 }
 
+/// Fits the dimensions of an image to the screen preserving aspect ratio
 pub fn fit_dimensions_to_screen(
     width: i32,
     height: i32,
     screen_width: i32,
     screen_height: i32,
 ) -> (i32, i32) {
-    let fit_width: i32 = fit_width_to_sceen_height(width, height, screen_height);
+    let fit_width: i32 = fit_width_to_screen_height(width, height, screen_height);
 
     if fit_width <= screen_width {
         (fit_width, screen_height)
     } else {
         (
             screen_width,
-            fit_height_to_sceen_width(width, height, screen_height),
+            fit_height_to_screen_width(width, height, screen_height),
         )
     }
 }
 
-fn fit_width_to_sceen_height(width: i32, height: i32, screen_height: i32) -> i32 {
+/// Fits the width of an image to the screen height preserving aspect ratio
+fn fit_width_to_screen_height(width: i32, height: i32, screen_height: i32) -> i32 {
     (width as f32 * (screen_height as f32 / height as f32)).round() as i32
 }
 
-fn fit_height_to_sceen_width(width: i32, height: i32, screen_width: i32) -> i32 {
+/// Fits the height of an image to the screen width preserving aspect ratio
+fn fit_height_to_screen_width(width: i32, height: i32, screen_width: i32) -> i32 {
     (height as f32 * (screen_width as f32 / width as f32)).round() as i32
 }
