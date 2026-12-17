@@ -47,11 +47,20 @@ mod conditional {
 pub use conditional::*;
 
 #[macro_export]
+macro_rules! error {
+    ($($arg:tt)*) => {
+        #[cfg(feature = "piv_logging")]
+        {
+            log::log!(log::Level::Error, $($arg)+);
+        }
+    };
+}
+#[macro_export]
 macro_rules! info {
     ($($arg:tt)*) => {
         #[cfg(feature = "piv_logging")]
         {
-            log::log!(log::Level::Info, $($arg)+)
+            log::log!(log::Level::Info, $($arg)+);
         }
     };
 }
@@ -60,10 +69,12 @@ macro_rules! warning {
     ($($arg:tt)*) => {
         #[cfg(feature = "piv_logging")]
         {
-            log::log!(log::Level::Warn, $($arg)+)
+            log::log!(log::Level::Warn, $($arg)+);
         }
     };
 }
 
+#[allow(unused)]
+pub(crate) use error;
 pub(crate) use info;
 pub(crate) use warning;

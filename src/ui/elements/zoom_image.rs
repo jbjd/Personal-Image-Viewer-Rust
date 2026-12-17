@@ -1,11 +1,11 @@
 use std::cell::{Cell, RefCell, RefMut};
+use std::error;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use fast_image_resize as fir;
-use fast_image_resize::images::{Image, ImageRef};
 use fltk::app::{self, MouseButton, TimeoutHandle};
-use fltk::enums::{Color, ColorDepth, Event};
+use fltk::enums::{Color, Event};
 use fltk::frame::Frame;
 use fltk::image::{RgbImage, RgbScaling};
 use fltk::prelude::*;
@@ -15,7 +15,6 @@ use crate::utils::fltk_ext::is_right_mouse_held;
 use crate::utils::piv_logger;
 
 // TODO: Cleanup ai generated file
-// TODO: File seems like it should be split, a UI part and an image load part
 
 const DEFAULT_MAX_ZOOM_LEVEL: i32 = 16;
 
@@ -32,7 +31,6 @@ struct CachedRender {
 
 struct ImageState {
     image: Option<PivImage>,
-    resizer: fir::Resizer,
     dst_buf: Vec<u8>,
     display_width: i32,
     display_height: i32,
@@ -60,7 +58,6 @@ impl ZoomImageElement {
         let mut frame = Frame::default().size_of_parent();
         let state = Rc::new(RefCell::new(ImageState {
             image: None,
-            resizer: fir::Resizer::new(),
             dst_buf: Vec::new(),
             display_width: 0,
             display_height: 0,
@@ -85,7 +82,7 @@ impl ZoomImageElement {
 
             fltk::draw::draw_rect_fill(frame_x, frame_y, frame_width, frame_height, Color::Black);
 
-            let (img_width, _) = match &draw_state.image {
+            let (img_width, img_height) = match &draw_state.image {
                 Some(image) => (image.width, image.height),
                 None => return,
             };
@@ -94,14 +91,17 @@ impl ZoomImageElement {
             let x = draw_state.x;
             let y = draw_state.y;
 
-            // Fast path: reuse cached RgbImage if zoom level and coords are the same
+            // True for small images upscaled to fit the screen (even when dragged partially off-edge),
+            // False for large images that are bigger than the frame
+            let fits_in_frame = draw_state.display_width <= img_width;
+
+            // Fast path: reuse cached RgbImage if zoom level matches and either fits in frame or coords match
             if let Some(cached) = &mut draw_state.cached
                 && cached.zoom_level == zoom_level
-                && cached.x == x
-                && cached.y == y
+                && (fits_in_frame || (cached.x == x && cached.y == y))
             {
-                let draw_x = frame_x + cached.offset_x;
-                let draw_y = frame_y + cached.offset_y;
+                let draw_x = frame_x + if fits_in_frame { x } else { cached.offset_x };
+                let draw_y = frame_y + if fits_in_frame { y } else { cached.offset_y };
 
                 cached
                     .scaled_img
@@ -109,12 +109,11 @@ impl ZoomImageElement {
                 return;
             }
 
-            // Slow path: zero-copy crop + Hamming resize directly to visible destination size
-            let hammed_rgb: Option<(RgbImage, i32, i32, i32, i32)> = {
+            // Slow path: zero-copy crop + resize directly to visible destination size
+            let hammed_rgb: Result<(RgbImage, i32, i32, i32, i32), Box<dyn error::Error>> = {
                 let scale = draw_state.current_scale(img_width);
                 let ImageState {
                     image: Some(image),
-                    resizer,
                     dst_buf,
                     ..
                 } = &mut *draw_state
@@ -122,78 +121,92 @@ impl ZoomImageElement {
                     return;
                 };
 
-                // Image-space top-left crop coordinates
-                let crop_x = if x < 0 {
-                    (-x as f32 / scale).floor() as i32
+                let full_dst_w = (img_width as f32 * scale).round().max(1.0) as i32;
+                let full_dst_h = (img_height as f32 * scale).round().max(1.0) as i32;
+
+                let (offset_x, offset_y, dst_w, dst_h, crop) = if fits_in_frame {
+                    // Render full uncropped image once so dragging never invalidates the cache
+                    (x, y, full_dst_w, full_dst_h, None)
                 } else {
-                    0
+                    // Image-space top-left crop coordinates
+                    let crop_x = if x < 0 {
+                        (-x as f32 / scale).floor() as i32
+                    } else {
+                        0
+                    };
+                    let crop_y = if y < 0 {
+                        (-y as f32 / scale).floor() as i32
+                    } else {
+                        0
+                    };
+
+                    // Preserve sub-pixel alignment when panning across zoomed-in pixels
+                    let offset_x = if x < 0 {
+                        x + (crop_x as f32 * scale).round() as i32
+                    } else {
+                        x
+                    };
+                    let offset_y = if y < 0 {
+                        y + (crop_y as f32 * scale).round() as i32
+                    } else {
+                        y
+                    };
+
+                    // How much of the frame is available from the draw origin to the right/bottom edge
+                    let visible_frame_w = frame_width - offset_x;
+                    let visible_frame_h = frame_height - offset_y;
+
+                    // Source pixels needed to cover the visible frame, clamped to image bounds
+                    let src_w =
+                        ((visible_frame_w as f32 / scale).ceil() as i32).min(image.width - crop_x);
+                    let src_h =
+                        ((visible_frame_h as f32 / scale).ceil() as i32).min(image.height - crop_y);
+
+                    if src_w <= 0 || src_h <= 0 || visible_frame_w <= 0 || visible_frame_h <= 0 {
+                        return;
+                    }
+
+                    // Destination size must match the exact scaled dimensions of `src_w` x `src_h`
+                    let dst_w = (src_w as f32 * scale).round().max(1.0) as i32;
+                    let dst_h = (src_h as f32 * scale).round().max(1.0) as i32;
+
+                    let crop = if crop_x == 0
+                        && crop_y == 0
+                        && src_w == image.width
+                        && src_h == image.height
+                    {
+                        None
+                    } else {
+                        Some(fir::CropBox {
+                            left: crop_x as f64,
+                            top: crop_y as f64,
+                            width: src_w as f64,
+                            height: src_h as f64,
+                        })
+                    };
+
+                    (offset_x, offset_y, dst_w, dst_h, crop)
                 };
-                let crop_y = if y < 0 {
-                    (-y as f32 / scale).floor() as i32
+
+                let filter_type = if scale < 1.0 {
+                    fir::FilterType::Hamming
                 } else {
-                    0
+                    fir::FilterType::Bilinear
                 };
 
-                // Preserve sub-pixel alignment when panning across zoomed-in pixels
-                let offset_x = if x < 0 {
-                    x + (crop_x as f32 * scale).round() as i32
-                } else {
-                    x
-                };
-                let offset_y = if y < 0 {
-                    y + (crop_y as f32 * scale).round() as i32
-                } else {
-                    y
-                };
-
-                // How much of the frame is available from the draw origin to the right/bottom edge
-                let visible_frame_w = frame_width - offset_x;
-                let visible_frame_h = frame_height - offset_y;
-
-                // Source pixels needed to cover the visible frame, clamped to image bounds
-                let src_w =
-                    ((visible_frame_w as f32 / scale).ceil() as i32).min(image.width - crop_x);
-                let src_h =
-                    ((visible_frame_h as f32 / scale).ceil() as i32).min(image.height - crop_y);
-
-                if src_w <= 0 || src_h <= 0 || visible_frame_w <= 0 || visible_frame_h <= 0 {
-                    return;
-                }
-
-                // Destination size must match the exact scaled dimensions of `src_w` x `src_h`
-                let dst_w = (src_w as f32 * scale).round().max(1.0) as i32;
-                let dst_h = (src_h as f32 * scale).round().max(1.0) as i32;
-
-                // Always apply the crop box whenever the image is panned or larger than the frame
-                let is_full_image =
-                    crop_x == 0 && crop_y == 0 && src_w == image.width && src_h == image.height;
-
-                let crop = if is_full_image {
-                    None
-                } else {
-                    Some(fir::CropBox {
-                        left: crop_x as f64,
-                        top: crop_y as f64,
-                        width: src_w as f64,
-                        height: src_h as f64,
-                    })
-                };
-
-                resize_with_hamming(
-                    resizer,
+                image_ext::resize::scale_source_to_buffer(
+                    image,
                     dst_buf,
-                    &image.data,
-                    image.width as u32,
-                    image.height as u32,
-                    crop,
                     dst_w as u32,
                     dst_h as u32,
-                    image.depth,
+                    filter_type,
+                    crop,
                 )
+                .and_then(|_| RgbImage::new(dst_buf, dst_w, dst_h, image.depth).map_err(Into::into))
                 .map(|rgb| (rgb, dst_w, dst_h, offset_x, offset_y))
             };
 
-            if let Some((mut rgb, dst_w, dst_h, offset_x, offset_y)) = hammed_rgb {
+            if let Ok((mut rgb, dst_w, dst_h, offset_x, offset_y)) = hammed_rgb {
                 let draw_x = frame_x + offset_x;
                 let draw_y = frame_y + offset_y;
 
@@ -356,7 +369,7 @@ impl ZoomImageElement {
 
             timeout_ref.set(None);
 
-            let Ok(piv_image) = image_ext::open_image(&path) else {
+            let Ok(piv_image) = image_ext::open_image(&path, frame_width, frame_height) else {
                 if exit_on_load_failure {
                     app::quit();
                 }
@@ -368,7 +381,7 @@ impl ZoomImageElement {
             }
 
             if let Ok(mut st) = state_ref.try_borrow_mut() {
-                let (display_width, display_height) = image_ext::fit_dimensions_to_screen(
+                let (display_width, display_height) = image_ext::fit_dimensions(
                     piv_image.width,
                     piv_image.height,
                     frame_width,
@@ -408,15 +421,6 @@ fn get_zoom_factor(zoom_level: i32) -> f32 {
     ZOOM_FACTOR.powi(zoom_level)
 }
 
-fn get_bpp(depth: ColorDepth) -> i32 {
-    match depth {
-        ColorDepth::L8 => 1,
-        ColorDepth::La8 => 2,
-        ColorDepth::Rgb8 => 3,
-        ColorDepth::Rgba8 => 4,
-    }
-}
-
 fn bound_image_state(image_state: &mut RefMut<ImageState>, f: &Frame) {
     let Some(image) = &image_state.image else {
         return;
@@ -430,59 +434,12 @@ fn bound_image_state(image_state: &mut RefMut<ImageState>, f: &Frame) {
     let display_width = (image.width as f32 * scale).round() as i32;
     let display_height = (image.height as f32 * scale).round() as i32;
 
-    // Account for 1 source pixel of floor/ceil rounding slack on the negative edges
-    let slack = scale.ceil() as i32;
+    let min_x = -display_width - 1;
+    let max_x = frame_width + 1;
 
-    let min_x = -display_width - slack;
-    let max_x = frame_width;
-
-    let min_y = -display_height - slack;
-    let max_y = frame_height;
+    let min_y = -display_height - 1;
+    let max_y = frame_height + 1;
 
     image_state.x = image_state.x.clamp(min_x, max_x);
     image_state.y = image_state.y.clamp(min_y, max_y);
-}
-
-fn resize_with_hamming(
-    resizer: &mut fir::Resizer,
-    dst_buf: &mut Vec<u8>,
-    src_data: &[u8],
-    full_w: u32,
-    full_h: u32,
-    crop: Option<fir::CropBox>,
-    dst_w: u32,
-    dst_h: u32,
-    depth: ColorDepth,
-) -> Option<RgbImage> {
-    let pixel_type = match depth {
-        ColorDepth::L8 => fir::PixelType::U8,
-        ColorDepth::La8 => fir::PixelType::U8x2,
-        ColorDepth::Rgb8 => fir::PixelType::U8x3,
-        ColorDepth::Rgba8 => fir::PixelType::U8x4,
-    };
-
-    let bpp = get_bpp(depth) as usize;
-    let needed = (dst_w as usize) * (dst_h as usize) * bpp;
-    dst_buf.clear();
-    dst_buf.reserve(needed);
-
-    // SAFETY: fast_image_resize writes all `needed` bytes of `dst_image`
-    unsafe {
-        dst_buf.set_len(needed);
-    }
-
-    let src_image = ImageRef::new(full_w, full_h, src_data, pixel_type).ok()?;
-    let mut dst_image =
-        Image::from_slice_u8(dst_w, dst_h, dst_buf.as_mut_slice(), pixel_type).ok()?;
-
-    // #2: Zero-copy crop directly from full image buffer when zoomed in
-    let mut options =
-        fir::ResizeOptions::new().resize_alg(fir::ResizeAlg::Convolution(fir::FilterType::Hamming));
-    if let Some(crop_box) = crop {
-        options = options.crop(crop_box.left, crop_box.top, crop_box.width, crop_box.height);
-    }
-
-    resizer.resize(&src_image, &mut dst_image, &options).ok()?;
-
-    RgbImage::new(dst_buf, dst_w as i32, dst_h as i32, depth).ok()
 }

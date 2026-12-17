@@ -1,4 +1,5 @@
 /// Normalize height values based on a 1080px height screen
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
 pub fn normalize_height(i: i32, screen_height: i32) -> i32 {
     (i as f32 * (screen_height as f32 / 1080.0)).ceil() as i32
 }
