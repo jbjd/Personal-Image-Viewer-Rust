@@ -26,12 +26,13 @@ pub fn scale_source_to_buffer(
         ColorDepth::Rgba8 => (fir::PixelType::U8x4, 4),
     };
 
-    let byte_size: usize = usize::try_from(dest_width as u64 * dest_height as u64 * bpp as u64)?;
+    let byte_size: usize =
+        usize::try_from(u64::from(dest_width) * u64::from(dest_height) * u64::from(bpp))?;
     dest_buffer.resize(byte_size, 0);
 
     let fir_source_image = ImageRef::new(
-        piv_image.width as u32,
-        piv_image.height as u32,
+        piv_image.width.cast_unsigned(),
+        piv_image.height.cast_unsigned(),
         &piv_image.data,
         fir_pixel_type,
     )?;

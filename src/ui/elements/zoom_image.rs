@@ -1,3 +1,8 @@
+#![allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
 use std::cell::{Cell, RefCell, RefMut};
 use std::error;
 use std::path::PathBuf;
@@ -179,10 +184,10 @@ impl ZoomImageElement {
                         None
                     } else {
                         Some(fir::CropBox {
-                            left: crop_x as f64,
-                            top: crop_y as f64,
-                            width: src_w as f64,
-                            height: src_h as f64,
+                            left: f64::from(crop_x),
+                            top: f64::from(crop_y),
+                            width: f64::from(src_w),
+                            height: f64::from(src_h),
                         })
                     };
 
@@ -203,7 +208,9 @@ impl ZoomImageElement {
                     filter_type,
                     crop,
                 )
-                .and_then(|_| RgbImage::new(dst_buf, dst_w, dst_h, image.depth).map_err(Into::into))
+                .and_then(|()| {
+                    RgbImage::new(dst_buf, dst_w, dst_h, image.depth).map_err(Into::into)
+                })
                 .map(|rgb| (rgb, dst_w, dst_h, offset_x, offset_y))
             };
 
@@ -233,28 +240,28 @@ impl ZoomImageElement {
                 if !is_right_mouse_held() {
                     return false;
                 }
-                let mut event_state = event_state_source.borrow_mut();
-                let (img_width, img_height) = match &event_state.image {
-                    Some(img) => (img.width, img.height),
-                    None => return false,
-                };
-
                 let zoom_level_change = match app::event_dy() {
                     app::MouseWheel::Up => 1,
                     app::MouseWheel::Down => -1,
                     _ => return false,
                 };
 
-                let new_zoom_level = event_state.zoom_level + zoom_level_change;
+                let mut event_state = event_state_source.borrow_mut();
+                let (img_width, img_height) = match &event_state.image {
+                    Some(img) => (img.width, img.height),
+                    None => return false,
+                };
+
+                let new_zoom_level: i32 = event_state.zoom_level + zoom_level_change;
 
                 if new_zoom_level < 0 || new_zoom_level > event_state.max_zoom_level {
                     return true;
                 }
 
-                let old_scale = event_state.current_scale(img_width);
+                let old_scale: f32 = event_state.current_scale(img_width);
                 event_state.zoom_level = new_zoom_level;
                 event_state.cached = None;
-                let new_scale = event_state.current_scale(img_width);
+                let new_scale: f32 = event_state.current_scale(img_width);
 
                 // TODO: Consider zooming at mouse instead of center of image?
                 let dx: i32 = ((img_width as f32 * new_scale) - (img_width as f32 * old_scale))
