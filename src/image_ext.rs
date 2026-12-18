@@ -64,8 +64,8 @@ impl PivImage {
         frame_width: i32,
         frame_height: i32,
     ) -> Result<Self, Box<dyn error::Error>> {
-        let width = dynamic_image.width() as i32;
-        let height = dynamic_image.height() as i32;
+        let width = i32::try_from(dynamic_image.width())?;
+        let height = i32::try_from(dynamic_image.height())?;
         let metadata = PivImageMetadata::new(width, height, format);
 
         let normalized_image: DynamicImage = normalize_image(dynamic_image);
@@ -88,7 +88,7 @@ impl PivImage {
 
         piv_image
             .upscale_if_needed(frame_width, frame_height)
-            .map(|_| piv_image)
+            .map(|()| piv_image)
     }
 
     fn upscale_if_needed(
@@ -108,12 +108,12 @@ impl PivImage {
         scale_source_to_buffer(
             self,
             &mut dest_buffer,
-            dest_width as u32,
-            dest_height as u32,
+            dest_width.cast_unsigned(),
+            dest_height.cast_unsigned(),
             FilterType::CatmullRom,
             None,
         )
-        .map(|_| {
+        .map(|()| {
             self.data = dest_buffer;
             self.width = dest_width;
             self.height = dest_height;
@@ -176,11 +176,13 @@ pub fn fit_dimensions(width: i32, height: i32, frame_width: i32, frame_height: i
 }
 
 /// Fits the width of an image to frame height, preserving aspect ratio
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
 fn fit_width_to_frame_height(width: i32, height: i32, frame_height: i32) -> i32 {
     (width as f32 * (frame_height as f32 / height as f32)).round() as i32
 }
 
 /// Fits the height of an image to target width, preserving aspect ratio
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
 fn fit_height_to_frame_width(width: i32, height: i32, frame_width: i32) -> i32 {
     (height as f32 * (frame_width as f32 / width as f32)).round() as i32
 }

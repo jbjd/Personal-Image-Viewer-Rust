@@ -4,6 +4,11 @@ pub fn normalize_height(i: i32, screen_height: i32) -> i32 {
     (i as f32 * (screen_height as f32 / 1080.0)).ceil() as i32
 }
 
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+pub fn scale_value(i: i32, scale: f32) -> i32 {
+    (i as f32 * scale).round() as i32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

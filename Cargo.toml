@@ -28,6 +28,7 @@ piv_logging = ["dep:log"]
 winresource = "0.1"
 
 [lints.clippy]
+pedantic = { level = "warn", priority = -1 }
 too_many_arguments = "allow"
 too_many_lines = "allow"
 type_complexity = "allow"
