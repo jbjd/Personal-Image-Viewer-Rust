@@ -11,6 +11,7 @@ use fltk::image::{RgbImage, RgbScaling};
 use fltk::prelude::*;
 
 use crate::image_ext::{self, PivImage};
+use crate::ui::utils::scale_value;
 use crate::utils::fltk_ext::is_right_mouse_held;
 use crate::utils::piv_logger;
 
@@ -121,8 +122,8 @@ impl ZoomImageElement {
                     return;
                 };
 
-                let full_dst_w = (img_width as f32 * scale).round().max(1.0) as i32;
-                let full_dst_h = (img_height as f32 * scale).round().max(1.0) as i32;
+                let full_dst_w = scale_value(img_width, scale).max(1);
+                let full_dst_h = scale_value(img_height, scale).max(1);
 
                 let (offset_x, offset_y, dst_w, dst_h, crop) = if fits_in_frame {
                     // Render full uncropped image once so dragging never invalidates the cache
@@ -142,12 +143,12 @@ impl ZoomImageElement {
 
                     // Preserve sub-pixel alignment when panning across zoomed-in pixels
                     let offset_x = if x < 0 {
-                        x + (crop_x as f32 * scale).round() as i32
+                        x + scale_value(crop_x, scale)
                     } else {
                         x
                     };
                     let offset_y = if y < 0 {
-                        y + (crop_y as f32 * scale).round() as i32
+                        y + scale_value(crop_y, scale)
                     } else {
                         y
                     };
@@ -167,8 +168,8 @@ impl ZoomImageElement {
                     }
 
                     // Destination size must match the exact scaled dimensions of `src_w` x `src_h`
-                    let dst_w = (src_w as f32 * scale).round().max(1.0) as i32;
-                    let dst_h = (src_h as f32 * scale).round().max(1.0) as i32;
+                    let dst_w = scale_value(src_w, scale).max(1);
+                    let dst_h = scale_value(src_h, scale).max(1);
 
                     let crop = if crop_x == 0
                         && crop_y == 0
@@ -431,8 +432,8 @@ fn bound_image_state(image_state: &mut RefMut<ImageState>, f: &Frame) {
 
     // Always compute exact scaled size for the current zoom level
     let scale = image_state.current_scale(image.width);
-    let display_width = (image.width as f32 * scale).round() as i32;
-    let display_height = (image.height as f32 * scale).round() as i32;
+    let display_width = scale_value(image.width, scale);
+    let display_height = scale_value(image.height, scale);
 
     let min_x = -display_width - 1;
     let max_x = frame_width + 1;
