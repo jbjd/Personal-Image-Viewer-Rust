@@ -11,8 +11,6 @@ use image::{DynamicImage, ImageFormat};
 use crate::image_ext::resize::scale_source_to_buffer;
 use crate::utils::piv_logger;
 
-// TODO: Make width/height u32?
-
 #[allow(dead_code)]
 pub struct PivImageMetadata {
     pub original_width: i32,
@@ -170,7 +168,7 @@ pub fn fit_dimensions(width: i32, height: i32, frame_width: i32, frame_height: i
     } else {
         (
             frame_width,
-            fit_height_to_frame_width(width, height, frame_height),
+            fit_height_to_frame_width(width, height, frame_width),
         )
     }
 }
@@ -185,4 +183,31 @@ fn fit_width_to_frame_height(width: i32, height: i32, frame_height: i32) -> i32 
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
 fn fit_height_to_frame_width(width: i32, height: i32, frame_width: i32) -> i32 {
     (height as f32 * (frame_width as f32 / width as f32)).round() as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Should correctly fit dimensions based on a provided frame
+    #[test]
+    fn test_normalize_height() {
+        assert_eq!(
+            fit_dimensions(200, 1080, 1920, 1080),
+            (200, 1080),
+            "Should keep values already fit to height"
+        );
+
+        assert_eq!(
+            fit_dimensions(200, 540, 1920, 1080),
+            (400, 1080),
+            "Should fit to height"
+        );
+
+        assert_eq!(
+            fit_dimensions(192, 54, 1920, 1080),
+            (1920, 540),
+            "Should fit to width"
+        );
+    }
 }

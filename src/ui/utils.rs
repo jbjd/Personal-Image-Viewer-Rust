@@ -18,4 +18,10 @@ mod tests {
     fn test_normalize_height() {
         assert_eq!(normalize_height(540, 2000), 1000);
     }
+
+    /// Should scale value and round to nearest i32
+    #[test]
+    fn test_scale_value() {
+        assert_eq!(scale_value(5, 3.3), 17);
+    }
 }
